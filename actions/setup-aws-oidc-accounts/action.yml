@@ -31,17 +31,18 @@
 #   it is reached only through the machine's role. An account with neither is an
 #   error.
 # - `internal-role`: ACTIONS_AWS_<INTERNAL-ROLE>_ROLE__<ACCOUNT>. Used only when
-#   it is given AND the job's machine hands its own AWS role to jobs: a
-#   self-hosted GitHub runner on EC2 whose instance metadata service answers the
-#   job. Each profile is written to ~/.aws/config as that account's role, taken
-#   with the machine's credentials (role_arn, credential_source =
+#   it is given AND the job runs on the terraform-infra GitHub runners, the
+#   self-hosted runners whose machine role each account's internal role trusts.
+#   The runner names its group in VTX_RUNNER_GROUP, in the runner's environment.
+#   Each profile is written to ~/.aws/config as that account's role, taken with
+#   the machine's credentials (role_arn, credential_source =
 #   Ec2InstanceMetadata); the AWS CLI and SDKs take the role, and renew it,
-#   themselves. No OIDC token is used.
+#   themselves. No OIDC token is used. The role trusts only the machine role of
+#   those runners, so VTX_RUNNER_GROUP only chooses the path: it grants nothing.
 #
-# A job without `internal-role` always gets OIDC, and the machine is never
-# asked. A job with it gets OIDC wherever the machine's role is closed to jobs,
-# which includes GitHub's own machines; the workflow's call is the same either
-# way.
+# A job without `internal-role` always gets OIDC. A job with it gets OIDC on
+# every other runner, including GitHub's own machines; the workflow's call is the
+# same either way.
 #
 # Needs the vortex CLI, the AWS CLI, jq and curl on PATH.
 
@@ -137,10 +138,13 @@ runs:
           echo "${role}"
         }
 
-        # Does the machine hand jobs its own AWS role? Asked only when the job
-        # names an internal role, so every other caller is untouched.
-        machine_role_open() {
+        # Is this a terraform-infra GitHub runner, whose machine role the
+        # internal role trusts? The runner's group is in its environment; the
+        # machine's credentials must also answer. Asked only when the job names
+        # an internal role, so every other caller is untouched.
+        on_terraform_infra_runner() {
           local token
+          [ "${VTX_RUNNER_GROUP:-}" = terraform-infra ] || return 1
           token=$(curl -fsS --connect-timeout 2 --max-time 5 -X PUT \
             -H "X-aws-ec2-metadata-token-ttl-seconds: 60" \
             http://169.254.169.254/latest/api/token 2>/dev/null) || return 1
@@ -150,7 +154,7 @@ runs:
         }
 
         mode=oidc
-        if [ -n "${INTERNAL_ROLE}" ] && machine_role_open; then
+        if [ -n "${INTERNAL_ROLE}" ] && on_terraform_infra_runner; then
           mode=machine-role
         fi
         echo "Signing in with: ${mode}"
