@@ -1,0 +1,68 @@
+# Checking a ticket's approval
+
+**SDLC:** [Ticket approvals](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#ticket-approvals).
+
+`actions/check-ticket-approval` is one step a production deployment workflow
+runs before it ships anything. It fails the job unless the ticket is approved
+for exactly what its Deploys line names. It works from any repo, in either
+GitHub organization.
+
+The check is `vortex tkt is-approved`; the action only wires it up. What counts
+as an approval (the approver lists, how many, the person who started the run,
+required workflows) is in the SDLC section above and the command's
+[usage page](https://github.com/TeamVortexSoftware/config-utility/blob/main/docs/cli-usage/tkt.md#vortex-tkt-is-approved),
+not here.
+
+## What it does
+
+```
+setup-vortex-cli                       the CLI, unless it is already on PATH
+clone infra-data-prod                  into the runner's temp directory, with github-token
+vortex tkt is-approved <ticket> \      exit 0: the step passes
+  --data <clone> --started-by <actor>  anything else: the step and the job fail
+```
+
+The clone goes in the runner's temp directory, not the workspace, so the
+caller's own checkout is left exactly as it was.
+
+## Using it
+
+```yaml
+- name: Check the ticket's approval
+  uses: TeamVortexSoftware/platform-actions/actions/check-ticket-approval@main
+  with:
+    ticket: ${{ inputs.ticket }}
+    linear-api-key: ${{ secrets.LINEAR_APPROVAL_CHECK_API_KEY }}
+    github-token: ${{ secrets.VTX_INFRA_PROD_BOT_PAT }}
+    npm-token: ${{ secrets.NPM_READ_TOKEN }}
+```
+
+Put it before the first step that ships, in the same job, so a failed check
+stops the job before anything leaves.
+
+## Inputs
+
+The descriptions are in [action.yml](../../actions/check-ticket-approval/action.yml).
+
+| Input | Default |
+| --- | --- |
+| `ticket` | _required_ |
+| `started-by` | `github.triggering_actor` |
+| `linear-api-key` | _required_ |
+| `github-token` | _required_ |
+| `npm-token` | none: required unless the CLI is already on PATH |
+
+## What the job must have
+
+- **A Linear key.** The organization secret `LINEAR_APPROVAL_CHECK_API_KEY`: a
+  key on the devops service account, kept for this check alone
+  ([Linear, "Approval check"](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/providers/linear.md#approval-check)).
+- **The production bot's token.** `VTX_INFRA_PROD_BOT_PAT`. It reads
+  `TeamVortexSoftware/infra-data-prod` (the bot is in the Bots team, which has
+  access) and the Actions runs a repo's required workflows are checked against.
+- **`gh` on the runner.** Required workflows are checked with it. GitHub's
+  runners have it.
+- **AWS credentials, for an artifact.** An artifact's checksum is computed from
+  its files on the development download site, with the AWS CLI. The job must
+  already carry credentials that can list and read that bucket. A repo SHA
+  needs none.

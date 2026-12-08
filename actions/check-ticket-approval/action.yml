@@ -1,0 +1,90 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-action.json
+
+# Stop a production deployment unless its ticket is approved for exactly what it
+# ships.
+#
+# The check itself is `vortex tkt is-approved`; this action only wires it up, so
+# every rule about what counts as an approval lives in the CLI and nowhere here.
+# It exits 0 only when enough people on the approver lists approved the exact
+# SHA or checksum the ticket's Deploys line names, and the person who started
+# the run is not one of them. Anything else, an error included, fails the step
+# and with it the job.
+#
+# The approver lists are read from a checkout of infra-data-prod (until the
+# platform API exists). It is cloned into the runner's temp directory, never
+# into the workspace: the caller's checkout stays exactly as it was, so a later
+# clean-tree check or checkout is unaffected.
+#
+# PUBLIC REPO. Nothing secret or account-specific is written here; the Linear
+# key and the GitHub token arrive as inputs, and which secrets hold them is the
+# caller's business (docs/actions/check-ticket-approval.md).
+
+name: Check ticket approval
+description: Fail the job unless the ticket is approved, by the approver lists, for exactly what its Deploys line names.
+
+inputs:
+  ticket:
+    description: "The ticket that approves this deployment, e.g. ops-123."
+    required: true
+  started-by:
+    description: >-
+      GitHub login of whoever started the run. Their own approval does not
+      count.
+    required: false
+    default: ${{ github.triggering_actor }}
+  linear-api-key:
+    description: "Linear API key of the service account, to read the ticket and its comments."
+    required: true
+  github-token:
+    description: >-
+      Token able to read TeamVortexSoftware/infra-data-prod and the Actions
+      runs of TeamVortexSoftware repos (for required workflows): the
+      production bot's.
+    required: true
+  npm-token:
+    description: >-
+      npm token for installing the vortex CLI. Required unless the CLI is
+      already on PATH.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Setup vortex CLI
+      uses: TeamVortexSoftware/platform-actions/actions/setup-vortex-cli@main
+      with:
+        npm-token: ${{ inputs.npm-token }}
+
+    - name: Check out the approver lists (infra-data-prod)
+      id: data
+      shell: bash
+      env:
+        GITHUB_TOKEN_IN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+        dir="${RUNNER_TEMP}/vtx-approval/infra-data-prod"
+        rm -rf "${dir}"
+        # The token goes in a header, never in the URL, so it is not written
+        # into the clone's config or echoed by git.
+        auth="$(printf 'x-access-token:%s' "${GITHUB_TOKEN_IN}" | base64 | tr -d '\n')"
+        echo "::add-mask::${auth}"
+        git -c http.extraheader="AUTHORIZATION: basic ${auth}" \
+          clone --quiet --depth 1 --no-tags \
+          https://github.com/TeamVortexSoftware/infra-data-prod.git "${dir}"
+        echo "dir=${dir}" >> "$GITHUB_OUTPUT"
+        echo "approver lists at $(git -C "${dir}" rev-parse HEAD)"
+
+    - name: Is the ticket approved?
+      shell: bash
+      env:
+        LINEAR_API_KEY: ${{ inputs.linear-api-key }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        TICKET: ${{ inputs.ticket }}
+        STARTED_BY: ${{ inputs.started-by }}
+        DATA: ${{ steps.data.outputs.dir }}
+      run: |
+        set -euo pipefail
+        args=(tkt is-approved "${TICKET}" --data "${DATA}")
+        if [ -n "${STARTED_BY}" ]; then args+=(--started-by "${STARTED_BY}"); fi
+        vortex "${args[@]}"
