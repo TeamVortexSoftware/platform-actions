@@ -23,6 +23,8 @@ How to call what lives here — the caller stub, inputs, secrets and failure mod
   `repo-release.yml`, the shared release workflow
 - [Renewing certificates](docs/workflows/job-renew-certs.md) —
   `job-renew-certs.yml`, the weekly certificate renewal job
+- [Checking a ticket's approval](docs/actions/check-ticket-approval.md) —
+  `actions/check-ticket-approval`, the step a production deployment runs first
 
 Platform-wide context those docs assume — what the `vortex:*` script targets
 mean, why production lives in a second organization — stays in the umbrella's
