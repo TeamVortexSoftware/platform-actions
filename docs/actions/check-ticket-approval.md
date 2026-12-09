@@ -33,7 +33,7 @@ caller's own checkout is left exactly as it was.
   with:
     ticket: ${{ inputs.ticket }}
     linear-api-key: ${{ secrets.LINEAR_APPROVAL_CHECK_API_KEY }}
-    github-token: ${{ secrets.VTX_INFRA_PROD_BOT_PAT }}
+    github-token: ${{ secrets.VTX_INFRA_PROD_BOT_PAT }}   # in TeamVortexSoftware: VTX_INFRA_DEV_BOT_PAT
     npm-token: ${{ secrets.NPM_READ_TOKEN }}
 ```
 
@@ -57,9 +57,18 @@ The descriptions are in [action.yml](../../actions/check-ticket-approval/action.
 - **A Linear key.** The organization secret `LINEAR_APPROVAL_CHECK_API_KEY`: a
   key on the devops service account, kept for this check alone
   ([Linear, "Approval check"](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/providers/linear.md#approval-check)).
-- **The production bot's token.** `VTX_INFRA_PROD_BOT_PAT`. It reads
-  `TeamVortexSoftware/infra-data-prod` (the bot is in the Bots team, which has
-  access) and the Actions runs a repo's required workflows are checked against.
+- **A bot token that reads `TeamVortexSoftware/infra-data-prod`.** It also
+  reads the Actions runs a repo's required workflows are checked against. Each
+  organization uses its own bot, so neither org holds the other's token:
+
+  | Org | Secret | Bot |
+  | --- | --- | --- |
+  | vortex-production | `VTX_INFRA_PROD_BOT_PAT` | vortexprodbot, in the Bots team, which has access |
+  | TeamVortexSoftware | `VTX_INFRA_DEV_BOT_PAT` | vortexautobot, an org owner |
+
+  `VTX_INFRA_DEV_BOT_PAT` reaches only the repos listed under it in
+  `infra-data-dev/data/core-infra/repos.yml`; a repo adopting the check is
+  added there.
 - **`gh` on the runner.** Required workflows are checked with it. GitHub's
   runners have it.
 - **AWS credentials, for an artifact.** An artifact's checksum is computed from
