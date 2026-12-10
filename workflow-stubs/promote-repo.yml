@@ -24,6 +24,12 @@
 # someone picks it out of the Actions sidebar and clicks Run — and the branch
 # flow is the one thing that says which promotion they are about to fire. A repo
 # configured for a different flow should say so here.
+#
+# THE DISPATCH FORM IS YOURS TOO (it sits in the `triggers` block below), so an
+# update never rewrites it. A copy installed before the `sha` and emergency
+# fields existed keeps working without them — it promotes the tip as it is when
+# the run starts — and gains them by copying the three inputs from the published
+# stub into its own block.
 
 # ------------------------------------------------------------ vtx:keep name ---
 name: "[VTX] Promote Repo (dev develop → dev main → prod main)"
@@ -33,8 +39,23 @@ name: "[VTX] Promote Repo (dev develop → dev main → prod main)"
 on:
     workflow_dispatch:
         inputs:
+            sha:
+                description: "The develop commit to promote (full 40-character id). Blank → develop's tip as it is when the run starts"
+                type: string
+                required: false
+                default: ""
             description:
                 description: 'REPO_DEPLOYMENT_LOG.md entry (blank → "production deployment at <time> UTC")'
+                type: string
+                required: false
+                default: ""
+            emergency-skip-gate:
+                description: "EMERGENCY ONLY: promote without running the repo's gate (the reason below is written in the deployment log)"
+                type: boolean
+                required: false
+                default: false
+            emergency-reason:
+                description: "Required with the emergency switch: why the gate is skipped"
                 type: string
                 required: false
                 default: ""
@@ -53,9 +74,10 @@ jobs:
         # always describes the workflow you are actually calling. Your chosen
         # values live in the block below it and are never overwritten.
         #
-        # The four above the block are not per-repo: the log note comes from the
-        # dispatch form, and the commit identity comes from organization
-        # variables so every promotion is authored the same way.
+        # The ones above the block are not per-repo: the commit to promote, the
+        # log note and the emergency switch come from the dispatch form, and the
+        # commit identity comes from organization variables so every promotion
+        # is authored the same way.
         #
         # WHICH REPOS THIS CROSSES. Required, and resolved from organization
         # variables plus the repo's own name, so the standard dual-repo flow
@@ -94,13 +116,28 @@ jobs:
         #       target branch is pushed there. Leave false unless the repo
         #       actually stores binaries through LFS.
         #
+        # THE REPO'S OWN GATE. Optional. Nothing to set for a repo without one.
+        #
+        #   gate-script          default ".github/scripts/promote-gate.sh"
+        #       A script in YOUR repo that decides whether a commit may be
+        #       promoted. Read from the commit being promoted and run with bash
+        #       before anything is pushed: exit 0 allows, anything else refuses.
+        #       A commit with no file at this path is promoted without a gate.
+        #
+        #   gate-required        default false
+        #       Refuse a commit that carries no gate script. Set true once the
+        #       repo has a gate, so an older commit cannot be promoted around it.
+        #
         # A different progression is configured here, not by installing a
         # different stub.
         # =====================================================================
 
         with:
             # parameters before the vtx:keep block must not be changed
+            sha: ${{ inputs.sha || '' }}
             deployment-log-description: ${{ inputs.description }}
+            emergency-skip-gate: ${{ inputs.emergency-skip-gate == true }}
+            emergency-reason: ${{ inputs.emergency-reason || '' }}
             commit-author: ${{ vars.VTX_INFRA_PROD_COMMIT_AUTHOR }}
             committer-name: ${{ vars.VTX_INFRA_PROD_BOT_USER }}
             committer-email: ${{ vars.VTX_INFRA_PROD_BOT_USER }}@users.noreply.github.com
@@ -113,6 +150,8 @@ jobs:
             target-branch: main
             deployment-log-path: REPO_DEPLOYMENT_LOG.md
             lfs: false
+            gate-script: .github/scripts/promote-gate.sh
+            gate-required: false
             # ------------------------------------------------------ vtx:end ---
 
         # =====================================================================
@@ -122,6 +161,11 @@ jobs:
         #       Bot PAT with write on both repositories' target branch and on the
         #       development repository's source branch. A GITHUB_TOKEN will not
         #       do — commits it authors do not trigger the production deploys.
+        #
+        #   gate-secret          optional
+        #       Handed to the gate script as PROMOTE_GATE_SECRET and used for
+        #       nothing else. Only for a gate that has to read something the bot
+        #       token cannot; add the line to the block below if yours does.
         # =====================================================================
 
         # ------------------------------------------------- vtx:keep secrets ---

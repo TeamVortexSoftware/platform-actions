@@ -2,10 +2,27 @@
 
 # Two-org promotion for any service repo on the platform.
 #
-# Fast-forwards a development branch onto a release branch in the DEVELOPMENT
-# repo, publishes that branch to the development origin, then publishes it to
-# the PRODUCTION organization. That last push is what fires the production
-# deploy workflows — this file never deploys anything itself.
+# Fast-forwards ONE COMMIT of a development branch onto a release branch in the
+# DEVELOPMENT repo, publishes that branch to the development origin, then
+# publishes it to the PRODUCTION organization. That last push is what fires the
+# production deploy workflows — this file never deploys anything itself.
+#
+# WHICH COMMIT (OPS-1759). The run promotes the commit named in `sha`. Left
+# blank, it resolves the source branch's tip ONCE, at the start, and promotes
+# exactly that commit through the same path. Either way nothing that lands on
+# the source branch while the run is going can ride along: before this, the run
+# shipped whatever the tip was at the moment it pushed, and a pull request
+# merged in the seconds between an approval and the run went to production
+# unapproved.
+#
+# THE REPO'S OWN GATE. When the commit being promoted carries a gate script
+# (`gate-script`), the run executes that commit's own copy of it and refuses
+# unless it exits 0 — whether the commit was named or resolved from the tip.
+# What "may be promoted" means is the repo's business (a passed full run, the
+# services already live in development, ...); this file only asks. A repo with
+# no gate script is promoted as before. `emergency-skip-gate` is the only way
+# past a gate, needs a reason, and the reason is written in the log row. The
+# structure rules below are never skippable.
 #
 # A consuming repo calls this from a short stub in the PRODUCTION copy of the
 # repo. The stub to paste, and the variables it depends on, are in:
@@ -27,17 +44,26 @@
 #     promotion itself, so it must be inert there. Gate the calling job on the
 #     repo variable that identifies the production org.
 #   * FF-ONLY AT BOTH HOPS. source/target and dev-target/prod-target must never
-#     diverge. `--ff-only` fails loudly rather than inventing a merge commit.
+#     diverge. `--ff-only` fails loudly rather than inventing a merge commit on
+#     a target branch. (The one merge commit this file can make is the
+#     merge-back on the SOURCE branch, below.)
+#   * THE PROMOTED COMMIT IS A LANDING ON THE SOURCE BRANCH THAT CONTAINS THE
+#     TARGET. It must be on the source branch's first-parent line (never a
+#     commit from inside a pull request) and the target branch must be its
+#     ancestor (never a rollback). Checked before the gate runs, and again in
+#     the step that pushes.
 #   * PUSHES RIDE A BOT PAT, NOT `GITHUB_TOKEN`. A GITHUB_TOKEN-authored push
 #     does NOT trigger downstream workflow runs — and firing the production
 #     deploys is the entire point of the last push.
 #   * THE TOKEN NEVER REACHES THE LOG. Remotes carry the token in their URL, so
 #     `set -x` is deliberately NOT enabled and no command echoes a remote URL.
-#   * THE SOURCE BRANCH IS NEVER FORCE-PUSHED. If it moved mid-run the push is
-#     rejected, which is the correct loud failure. Re-dispatch.
+#   * THE SOURCE BRANCH IS NEVER FORCE-PUSHED. If it moved during the push, the
+#     push is rejected and the record is redone on the new tip (a few tries)
+#     before any target branch moves.
 #
-# THE DEPLOYMENT COMMIT IS STANDARD, not an opt-in. Every promotion lands one
-# bookkeeping row on the source branch before promoting, so the promoted tip is
+# THE DEPLOYMENT COMMIT IS STANDARD, not an opt-in. Every promotion makes one
+# bookkeeping commit ON TOP OF THE COMMIT BEING PROMOTED, and records it on the
+# source branch before any target branch moves, so the promoted tip is
 # always authored by an identity the caller chooses. That exists because some
 # deployment platforms refuse a build whose commit author is not a member of the
 # target team — a promotion whose tip happened to carry an unauthorized author
@@ -47,6 +73,22 @@
 #
 # The commit touches THAT FILE AND NOTHING ELSE, deliberately: anything wider
 # would start firing the source branch's pipelines on every promotion.
+#
+# HOW IT IS RECORDED ON THE SOURCE BRANCH. When the source branch's tip is still
+# the promoted commit, by the plain fast-forward push it always was. When the
+# source branch has moved on — a commit behind the tip was named, or something
+# landed during the run — by a MERGE-BACK commit whose parents are the tip and
+# the deployment commit. Against the tip it changes the log file and nothing
+# else (the run checks), so it is as pipeline-inert as the deployment commit,
+# and it is what keeps the target branch an ancestor of the source branch for
+# the next promotion's fast-forward. The two simpler shapes both break
+# something: fast-forwarding the target to the named commit itself puts a tip on
+# production that the caller's identity did not author; a deployment commit with
+# no merge-back leaves the target holding a commit the source lacks, and the
+# next `--ff-only` fails. One consequence: the landings between the promoted
+# commit and the merge-back cannot be promoted on their own afterwards (the
+# target is not their ancestor); the next promotable commit is the merge-back
+# or any later one.
 #
 # `lfs` stays OPT-IN. It is needed only where the repo vendors binaries through
 # LFS; without it a production checkout would have dangling pointers, and with it
@@ -111,6 +153,47 @@ on:
         type: string
         required: false
         default: ""
+      sha:
+        description: >-
+          The commit on the source branch to promote, as a full 40-character
+          id. Blank promotes the source branch's tip as it is when the run
+          starts — resolved once, so nothing that lands during the run is
+          promoted with it.
+        type: string
+        required: false
+        default: ""
+      gate-script:
+        description: >-
+          Path of the repo's own promotion gate, read from the commit being
+          promoted and run with bash before anything is pushed. Exit 0 lets the
+          promotion go on; anything else refuses it. A commit that has no file
+          at this path is promoted without a gate, unless `gate-required` is
+          true.
+        type: string
+        required: false
+        default: ".github/scripts/promote-gate.sh"
+      gate-required:
+        description: >-
+          Refuse a commit that carries no gate script. Set true once the repo
+          has a gate, so a commit from before the gate existed cannot be
+          promoted around it.
+        type: boolean
+        required: false
+        default: false
+      emergency-skip-gate:
+        description: >-
+          EMERGENCY ONLY. Promote without running the gate. Needs
+          `emergency-reason`. The structure rules still apply.
+        type: boolean
+        required: false
+        default: false
+      emergency-reason:
+        description: >-
+          Why the gate is skipped. Required with `emergency-skip-gate`; written
+          in the deployment log row and the run summary.
+        type: string
+        required: false
+        default: ""
       commit-author:
         description: >-
           Author of the deployment-log commit, as "Name <email>". Must be an
@@ -136,10 +219,22 @@ on:
           development repository's source branch. A GITHUB_TOKEN will not do —
           commits it authors do not trigger the production deploys.
         required: true
+      gate-secret:
+        description: >-
+          Optional. Handed to the gate script as PROMOTE_GATE_SECRET and used
+          for nothing else — for a gate that has to read something the bot
+          token cannot.
+        required: false
     outputs:
       promoted-sha:
         description: "The commit now on the target branch in both repositories."
         value: ${{ jobs.promote.outputs.promoted-sha }}
+      content-sha:
+        description: >-
+          The source-branch commit that was promoted: the one named in `sha`,
+          or the tip resolved at the start. `promoted-sha` is the deployment
+          commit on top of it (the same commit when the log is switched off).
+        value: ${{ jobs.promote.outputs.content-sha }}
 
 # Cross-org read and write both ride the bot PAT over tokened HTTPS remotes, so
 # no repo-scoped GITHUB_TOKEN write is needed.
@@ -148,9 +243,9 @@ permissions:
 
 jobs:
   promote:
-    name: FF source onto target, then mirror to production
+    name: FF one source commit onto target, then mirror to production
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     # Serialize promotions per calling repository. A cancelled half-pushed
     # promotion is worse than a queued one, so never cancel in progress.
@@ -160,6 +255,7 @@ jobs:
 
     outputs:
       promoted-sha: ${{ steps.promote.outputs.promoted-sha }}
+      content-sha: ${{ steps.promote.outputs.content-sha }}
 
     defaults:
       run:
@@ -187,6 +283,165 @@ jobs:
           lfs: false
           token: ${{ secrets.bot-token }}
 
+
+      # OPS-1759 — decide WHICH commit this run promotes, once, before anything
+      # else looks at the source branch. Every later step uses this step's
+      # answer, so a commit that lands while the run is going is not promoted.
+      # The structure rules are checked here so that the gate below only ever
+      # executes code that is already a landing on the source branch.
+      - name: Resolve the commit to promote
+        id: resolve
+        env:
+          BOT_TOKEN: ${{ secrets.bot-token }}
+          DEV_OWNER: ${{ inputs.dev-owner }}
+          DEV_REPO: ${{ inputs.dev-repo }}
+          SOURCE_BRANCH: ${{ inputs.source-branch }}
+          TARGET_BRANCH: ${{ inputs.target-branch }}
+          # Read through the environment and NEVER interpolated into the script
+          # body, so a caller-supplied string cannot inject shell.
+          NAMED_SHA: ${{ inputs.sha }}
+          GATE_SCRIPT: ${{ inputs.gate-script }}
+          GATE_REQUIRED: ${{ inputs.gate-required }}
+          EMERGENCY_SKIP_GATE: ${{ inputs.emergency-skip-gate }}
+          EMERGENCY_REASON: ${{ inputs.emergency-reason }}
+        run: |
+          set -euo pipefail
+
+          [ -n "${BOT_TOKEN}" ] || {
+            echo "::error::secrets.bot-token is unset — cannot promote"
+            exit 1
+          }
+
+          # Tokened HTTPS remote, as in the Promote step: nothing echoes it and
+          # `set -x` is deliberately not enabled.
+          git remote set-url origin \
+            "https://x-access-token:${BOT_TOKEN}@github.com/${DEV_OWNER}/${DEV_REPO}.git"
+
+          # Explicit refspecs rather than `git fetch origin <branch>`: that form
+          # only updates refs/remotes/* if the checked-out clone happens to be
+          # configured with a matching fetch refspec, and actions/checkout writes
+          # a narrow one. Being explicit makes origin/<branch> exist regardless.
+          git fetch --no-tags origin \
+            "+refs/heads/${SOURCE_BRANCH}:refs/remotes/origin/${SOURCE_BRANCH}" \
+            "+refs/heads/${TARGET_BRANCH}:refs/remotes/origin/${TARGET_BRANCH}"
+
+          sha="$(printf '%s' "${NAMED_SHA:-}" | tr -d '[:space:]')"
+          if [ -z "$sha" ]; then
+            # The tip, read ONCE. From here on the run promotes this commit, not
+            # "whatever the tip is by then".
+            sha="$(git rev-parse "origin/${SOURCE_BRANCH}")"
+            echo "no sha given: promoting ${SOURCE_BRANCH}'s tip as it is now, ${sha}"
+          fi
+
+          # STRUCTURE — never skippable. A here-string, never `rev-list | grep
+          # -q`: under pipefail grep leaving at the first match kills rev-list
+          # with SIGPIPE and reads as "no match".
+          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::\`sha\` must be a full 40-character commit id on ${SOURCE_BRANCH}."
+            exit 1
+          fi
+          if ! git cat-file -e "${sha}^{commit}" 2>/dev/null; then
+            echo "::error::${sha} is not a commit in the development repository."
+            exit 1
+          fi
+          landings="$(git rev-list --first-parent "origin/${SOURCE_BRANCH}")"
+          if ! grep -qx "$sha" <<<"$landings"; then
+            echo "::error::${sha} is not a landing on ${SOURCE_BRANCH}'s first-parent line (a commit from inside a pull request, or not on ${SOURCE_BRANCH} at all, is never promoted)."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "origin/${TARGET_BRANCH}" "$sha"; then
+            echo "::error::${sha} does not contain ${TARGET_BRANCH} ($(git rev-parse --short "origin/${TARGET_BRANCH}")): it is older than the last promotion's record on ${SOURCE_BRANCH}, or the branches diverged. Promoting it would roll production back."
+            exit 1
+          fi
+
+          # The emergency switch is refused without a reason, gate or no gate.
+          skip_gate=false
+          if [ "${EMERGENCY_SKIP_GATE}" = "true" ]; then
+            if [ -z "$(printf '%s' "${EMERGENCY_REASON:-}" | tr -d '[:space:]')" ]; then
+              echo "::error::emergency-skip-gate needs emergency-reason: it is written in the deployment log."
+              exit 1
+            fi
+            skip_gate=true
+          fi
+
+          # The gate is the promoted commit's OWN copy, checked out beside the
+          # clone: the rules a commit is promoted under are the rules that were
+          # reviewed with it.
+          gate=none
+          if [ -n "${GATE_SCRIPT}" ] && git cat-file -e "${sha}:${GATE_SCRIPT}" 2>/dev/null; then
+            gate=run
+          fi
+          if [ "$skip_gate" = "true" ]; then
+            echo "::warning::EMERGENCY promotion of ${sha}: the repo's gate is SKIPPED. Reason: ${EMERGENCY_REASON}"
+            gate=skipped
+          elif [ "$gate" = "none" ] && [ "${GATE_REQUIRED}" = "true" ]; then
+            echo "::error::${sha} carries no gate script (${GATE_SCRIPT:-<no path set>}) and this repo requires one. It is from before the gate existed: promote a later commit."
+            exit 1
+          fi
+
+          node_version_file=''
+          if [ "$gate" = "run" ]; then
+            gate_dir="${RUNNER_TEMP}/promote-gate"
+            # No LFS smudge: the gate needs the commit's scripts, not its binaries.
+            GIT_LFS_SKIP_SMUDGE=1 git worktree add --quiet --detach "$gate_dir" "$sha"
+            echo "gate-dir=${gate_dir}" >>"$GITHUB_OUTPUT"
+            [ ! -f "${gate_dir}/.nvmrc" ] || node_version_file="${gate_dir}/.nvmrc"
+          fi
+
+          {
+            echo "sha=${sha}"
+            echo "gate=${gate}"
+            echo "node-version-file=${node_version_file}"
+          } >>"$GITHUB_OUTPUT"
+          {
+            echo "### Promoting \`${sha}\`"
+            echo
+            echo "- ${SOURCE_BRANCH} is at \`$(git rev-parse "origin/${SOURCE_BRANCH}")\`, ${TARGET_BRANCH} at \`$(git rev-parse "origin/${TARGET_BRANCH}")\`"
+            case "$gate" in
+              run) echo "- gate: \`${GATE_SCRIPT}\`, from the commit itself" ;;
+              none) echo "- gate: none in this commit" ;;
+              skipped) echo "- gate: **SKIPPED (emergency)**: ${EMERGENCY_REASON}" ;;
+            esac
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      # A gate written in Node gets the Node its own commit asks for. Nothing is
+      # installed for a repo with no gate, or a gate commit with no .nvmrc.
+      - name: Set up Node for the gate
+        if: ${{ steps.resolve.outputs.node-version-file != '' }}
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: ${{ steps.resolve.outputs.node-version-file }}
+
+      # The repo's own answer to "may this commit be promoted?". This file does
+      # not know what the gate checks and must not: it runs the script from the
+      # commit's own tree, in that tree, and takes exit 0 as yes. The contract
+      # is in docs/workflows/promote-repo.md.
+      - name: "Gate: the repo's own rules for this commit"
+        id: gate
+        if: ${{ steps.resolve.outputs.gate == 'run' }}
+        env:
+          # The gate usually has to read the DEVELOPMENT repo (its runs, its
+          # statuses) from a job running in the production org, which the
+          # default token cannot do.
+          GH_TOKEN: ${{ secrets.bot-token }}
+          PROMOTE_GATE_SECRET: ${{ secrets.gate-secret }}
+          PROMOTE_SHA: ${{ steps.resolve.outputs.sha }}
+          PROMOTE_SOURCE_REF: origin/${{ inputs.source-branch }}
+          PROMOTE_TARGET_REF: origin/${{ inputs.target-branch }}
+          PROMOTE_DEV_REPOSITORY: ${{ inputs.dev-owner }}/${{ inputs.dev-repo }}
+          GATE_DIR: ${{ steps.resolve.outputs.gate-dir }}
+          GATE_SCRIPT: ${{ inputs.gate-script }}
+        run: |
+          set -euo pipefail
+          cd "$GATE_DIR"
+          code=0
+          bash "./${GATE_SCRIPT}" || code=$?
+          if [ "$code" -ne 0 ]; then
+            echo "::error::the repo's gate refused ${PROMOTE_SHA} (exit ${code}). Nothing was pushed."
+            exit 1
+          fi
+          echo "the repo's gate allows ${PROMOTE_SHA}"
+
       - name: Promote
         id: promote
         env:
@@ -199,9 +454,13 @@ jobs:
           TARGET_BRANCH: ${{ inputs.target-branch }}
           WITH_LFS: ${{ inputs.lfs }}
           LOG_PATH: ${{ inputs.deployment-log-path }}
+          # The commit the Resolve step settled on. NEVER the source branch's
+          # tip as it is by now.
+          CONTENT_SHA: ${{ steps.resolve.outputs.sha }}
           # Read through the environment and NEVER interpolated into the script
           # body, so a caller-supplied string cannot inject shell.
           LOG_DESCRIPTION: ${{ inputs.deployment-log-description }}
+          EMERGENCY_REASON: ${{ steps.resolve.outputs.gate == 'skipped' && inputs.emergency-reason || '' }}
           COMMIT_AUTHOR: ${{ inputs.commit-author }}
           COMMITTER_NAME: ${{ inputs.committer-name }}
           COMMITTER_EMAIL: ${{ inputs.committer-email }}
@@ -221,19 +480,41 @@ jobs:
           # cannot leak to the run log.
           git remote set-url origin \
             "https://x-access-token:${BOT_TOKEN}@github.com/${DEV_OWNER}/${DEV_REPO}.git"
+          git remote remove production 2>/dev/null || true
           git remote add production \
             "https://x-access-token:${BOT_TOKEN}@github.com/${PROD_OWNER}/${PROD_REPO}.git"
 
-          # Explicit refspecs rather than `git fetch origin <branch>`: that form
-          # only updates refs/remotes/* if the checked-out clone happens to be
-          # configured with a matching fetch refspec, and actions/checkout writes
-          # a narrow one. Being explicit makes origin/<branch> exist regardless.
+          # Explicit refspecs, for the reason given in the Resolve step.
+          fetch_source() {
+            git fetch --no-tags origin \
+              "+refs/heads/${SOURCE_BRANCH}:refs/remotes/origin/${SOURCE_BRANCH}"
+          }
+          fetch_source
           git fetch --no-tags origin \
-            "+refs/heads/${SOURCE_BRANCH}:refs/remotes/origin/${SOURCE_BRANCH}" \
             "+refs/heads/${TARGET_BRANCH}:refs/remotes/origin/${TARGET_BRANCH}"
 
+          # The STRUCTURE rules again, here, because this is the step that
+          # pushes: it must not depend on an earlier step having run. Captured
+          # into a variable and read with a here-string (SIGPIPE under pipefail,
+          # as in the Resolve step).
+          sha="${CONTENT_SHA:-}"
+          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::no commit to promote was resolved. Nothing was pushed."
+            exit 1
+          fi
+          landings="$(git rev-list --first-parent "origin/${SOURCE_BRANCH}")"
+          if ! grep -qx "$sha" <<<"$landings"; then
+            echo "::error::${sha} is not a landing on ${SOURCE_BRANCH}'s first-parent line. Nothing was pushed."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "origin/${TARGET_BRANCH}" "$sha"; then
+            echo "::error::${sha} does not contain ${TARGET_BRANCH} ($(git rev-parse --short "origin/${TARGET_BRANCH}")). Nothing was pushed."
+            exit 1
+          fi
+
+          echo "promoting        = ${sha}"
           echo "source     (was) = $(git rev-parse "origin/${SOURCE_BRANCH}")"
-          echo "dev target (was) = $(git rev-parse HEAD)"
+          echo "dev target (was) = $(git rev-parse "origin/${TARGET_BRANCH}")"
           echo "prod target(was) = $(git ls-remote production "refs/heads/${TARGET_BRANCH}" | cut -f1)"
 
           # A CI-skip directive is a GitHub PLATFORM skip applied to the HEAD
@@ -244,32 +525,39 @@ jobs:
           # is still writing, and under `pipefail` that SIGPIPE reads as "no
           # match".
           skip_re='\[(skip[ -]ci|ci[ -]skip|no[ -]ci|skip[ -]actions|actions[ -]skip)\]'
-          content_tip_msg="$(git log -1 --pretty=%B "origin/${SOURCE_BRANCH}")"
-          if printf '%s' "$content_tip_msg" | grep -qiE "$skip_re"; then
-            echo "::warning::${SOURCE_BRANCH}'s tip $(git rev-parse --short "origin/${SOURCE_BRANCH}") carries a CI-skip directive, so it never ran the source pipelines. Promoting it anyway — the content is unvalidated."
+          content_msg="$(git log -1 --pretty=%B "$sha")"
+          if grep -qiE "$skip_re" <<<"$content_msg"; then
+            echo "::warning::${sha} carries a CI-skip directive, so it never ran the source pipelines. Promoting it anyway — the content is unvalidated."
           fi
 
-          promoted="$(git rev-parse "origin/${SOURCE_BRANCH}")"
+          promoted="$sha"
 
-          # Optional bookkeeping commit on the source branch. It touches ONE
-          # file by design: anything wider would start firing the source
-          # branch's pipelines on every promotion.
+          # Optional bookkeeping commit, ON TOP OF THE COMMIT BEING PROMOTED. It
+          # touches ONE file by design: anything wider would start firing the
+          # source branch's pipelines on every promotion.
           if [ -n "${LOG_PATH}" ]; then
             now_utc="$(date -u '+%Y-%m-%d %H:%M UTC')"
             # Collapse newlines and pipes to spaces — either would break a
             # markdown table row — then trim.
-            description="$(printf '%s' "${LOG_DESCRIPTION:-}" | tr '\n\r|' '   ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            clean() { printf '%s' "$1" | tr '\n\r|' '   ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'; }
+            description="$(clean "${LOG_DESCRIPTION:-}")"
             [ -n "$description" ] || description="production deployment at ${now_utc}"
+            emergency="$(clean "${EMERGENCY_REASON:-}")"
 
             # The description becomes the promoted HEAD's commit message, so it
             # must not smuggle in the directive guarded against above.
-            if printf '%s' "$description" | grep -qiE "$skip_re"; then
-              echo "::error::the description carries a CI-skip directive, which would land on the promoted HEAD and cancel every downstream production job. Re-dispatch with a plain description."
+            if grep -qiE "$skip_re" <<<"${description} ${emergency}"; then
+              echo "::error::the description carries a CI-skip directive, which would land on the promoted HEAD and cancel every downstream production job. Re-dispatch with a plain description. Nothing was pushed."
               exit 1
             fi
 
-            git checkout --quiet -B promote-source "origin/${SOURCE_BRANCH}"
-            printf '| %s | %s |\n' "$now_utc" "$description" >>"${LOG_PATH}"
+            # The row names the commit it promotes: the log is the record of
+            # WHAT went to production, not only when.
+            row="${description} (commit ${sha:0:12})"
+            [ -z "$emergency" ] || row="${row}; EMERGENCY, gate skipped: ${emergency}"
+
+            git checkout --quiet -B promote-commit "$sha"
+            printf '| %s | %s |\n' "$now_utc" "$row" >>"${LOG_PATH}"
             git add -- "${LOG_PATH}"
             if [ -n "${COMMIT_AUTHOR}" ]; then
               git commit --quiet --author="${COMMIT_AUTHOR}" -m "chore(deploy): ${description}"
@@ -278,17 +566,52 @@ jobs:
             fi
             promoted="$(git rev-parse HEAD)"
 
-            # Publish it to the source branch. Plain fast-forward push: a
-            # rejection means the branch moved mid-run — re-dispatch, never
-            # force.
-            git push --no-verify origin "HEAD:${SOURCE_BRANCH}"
-            echo "source     (now) = ${promoted}"
+            # Record it on the source branch BEFORE any target branch moves, so
+            # the target is never ahead of the source. Tip still the promoted
+            # commit: the plain fast-forward push this always was. Source moved
+            # on: a merge-back commit joining the tip and the deployment commit
+            # (see the header). Never forced: a rejected push means the source
+            # moved during it, and the record is redone on the new tip.
+            recorded=''
+            for attempt in 1 2 3 4; do
+              fetch_source
+              tip="$(git rev-parse "origin/${SOURCE_BRANCH}")"
+              if git merge-base --is-ancestor "$promoted" "$tip"; then
+                recorded="$tip"
+                break
+              fi
+              if [ "$tip" = "$sha" ]; then
+                target="$promoted"
+              else
+                git checkout --quiet -B promote-merge-back "$tip"
+                if ! git merge --quiet --no-ff \
+                  -m "chore(deploy): record the promotion of ${sha:0:12} on ${SOURCE_BRANCH}" "$promoted"; then
+                  echo "::error::the deployment commit does not merge cleanly onto ${SOURCE_BRANCH}'s tip (${LOG_PATH} changed there since ${sha:0:12}). Nothing was pushed to ${TARGET_BRANCH}."
+                  exit 1
+                fi
+                if [ "$(git diff --name-only "$tip" HEAD)" != "${LOG_PATH}" ]; then
+                  echo "::error::the merge-back onto ${SOURCE_BRANCH} would change more than ${LOG_PATH}. Nothing was pushed to ${TARGET_BRANCH}."
+                  exit 1
+                fi
+                target="$(git rev-parse HEAD)"
+              fi
+              if git push --no-verify origin "${target}:refs/heads/${SOURCE_BRANCH}"; then
+                recorded="$target"
+                break
+              fi
+              echo "${SOURCE_BRANCH} moved during the push (attempt ${attempt}); recording the promotion on the new tip."
+            done
+            if [ -z "$recorded" ]; then
+              echo "::error::could not record the promotion on ${SOURCE_BRANCH} after 4 tries (it kept moving). Nothing was pushed to ${TARGET_BRANCH}; re-dispatch."
+              exit 1
+            fi
+            echo "source     (now) = ${recorded}"
           fi
 
-          # Fast-forward the development repo's target branch. `--ff-only` fails
-          # loudly if it has diverged from the source branch, which must never
-          # happen.
-          git checkout --quiet "${TARGET_BRANCH}"
+          # Fast-forward the development repo's target branch to the promoted
+          # commit. `--ff-only` fails loudly if it has diverged from the source
+          # branch, which must never happen.
+          git checkout --quiet -B "${TARGET_BRANCH}" "origin/${TARGET_BRANCH}"
           git merge --ff-only "$promoted"
 
           if [ "${WITH_LFS}" = "true" ]; then
@@ -320,5 +643,8 @@ jobs:
           # the production deploy workflows.
           git push --no-verify production "HEAD:${TARGET_BRANCH}"
 
-          echo "promoted-sha=${promoted}" >>"$GITHUB_OUTPUT"
-          echo "SUCCEEDED — both target branches are now $(git rev-parse --short HEAD)"
+          {
+            echo "promoted-sha=${promoted}"
+            echo "content-sha=${sha}"
+          } >>"$GITHUB_OUTPUT"
+          echo "SUCCEEDED — both target branches are now $(git rev-parse --short HEAD) (commit ${sha:0:12}$([ "$promoted" = "$sha" ] || echo ' plus its log row'))"
