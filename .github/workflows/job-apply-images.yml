@@ -102,12 +102,29 @@ jobs:
           git config user.email "$BOT_USER@users.noreply.github.com"
           actions_log="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
+          # What holds a root's branch: the feature branch a hand-apply flag
+          # names (its head commit's Hand-applied-from trailer), or nothing for
+          # an apply request. See config-utility's "vortex tfm apply".
+          flag_holder() {
+            local sha
+            sha=$(git ls-remote --heads origin "$1" | cut -f1)
+            [[ -n "$sha" ]] || return 0
+            git fetch -q --no-tags origin "$sha" 2> /dev/null || return 0
+            git log -1 --format='%(trailers:key=Hand-applied-from,valueonly)' "$sha" | head -n 1
+          }
+
           stuck=()
           for root in $ROOTS; do
             # The branch is the apply request. If it already exists, an apply of
-            # this root is in flight or stuck: leave it, and carry on with the rest.
+            # this root is in flight or stuck, or someone applied it by hand and
+            # has not merged: leave it, and carry on with the rest.
             if git ls-remote --exit-code --heads origin "$root" > /dev/null; then
-              echo "::error::Branch $root already exists in $GITHUB_REPOSITORY. An apply of this root is already in progress or stuck."
+              holder=$(flag_holder "$root")
+              if [[ -n "$holder" ]]; then
+                echo "::error::$root in $GITHUB_REPOSITORY is held by $holder: it applied this root by hand and has not merged. Not requested; the next run asks again."
+              else
+                echo "::error::Branch $root already exists in $GITHUB_REPOSITORY. An apply of this root is already in progress or stuck."
+              fi
               stuck+=("$root")
               continue
             fi

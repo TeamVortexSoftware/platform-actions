@@ -23,8 +23,13 @@ It knows nothing about what issues a certificate.
    the root, commits its run-files and merges — the same path a service deploy
    takes.
 
-If a root's branch already exists, an apply of it is in flight or stuck: the job
-leaves it, requests the others, and fails the run so the stuck one is seen.
+If a root's branch already exists, an apply of it is in flight or stuck, or
+someone applied it by hand and has not merged: the job leaves it, requests the
+others, and fails the run so it is seen. A hand apply flags its root
+([working-with-claude.md, step 4](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/working-with-claude.md#4-apply-infrastructure-tickets-only)):
+the branch is then a flag, one commit whose `Hand-applied-from:` trailer names
+the feature branch, and the failure names that branch. The root is asked for
+again on the next run.
 
 Running it by hand from the Actions tab offers a **force** checkbox, which
 requests an apply of every certificate root, due or not. An apply outside the

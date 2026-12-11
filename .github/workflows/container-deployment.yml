@@ -204,15 +204,32 @@ jobs:
         env:
           WAIT_MINUTES: ${{ inputs.branch-wait-minutes }}
         run: |
+          # What holds a root's branch: the feature branch a hand-apply flag
+          # names (its head commit's Hand-applied-from trailer), or nothing for
+          # an apply request. See config-utility's "vortex tfm apply".
+          flag_holder() {
+            local sha
+            sha=$(git ls-remote --heads origin "$1" | cut -f1)
+            [[ -n "$sha" ]] || return 0
+            git fetch -q --no-tags origin "$sha" 2> /dev/null || return 0
+            git log -1 --format='%(trailers:key=Hand-applied-from,valueonly)' "$sha" | head -n 1
+          }
+
           # The branch is the deploy request. If it exists, an earlier request
-          # for this root is still in flight.
+          # for this root is still in flight, or someone applied the root by
+          # hand from a feature branch (a flag) and the deploy waits for its merge.
           deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
           while git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; do
             if (( $(date +%s) >= deadline )); then
-              echo "::error::Branch $BRANCH in $INFRA_REPO is still there after $WAIT_MINUTES minutes. An earlier deploy of this root is stuck and needs a person: https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/stuck-deployments.md"
+              holder=$(flag_holder "$BRANCH")
+              if [[ -n "$holder" ]]; then
+                echo "::error::$BRANCH in $INFRA_REPO is held by $holder: it applied this root by hand and has not merged after $WAIT_MINUTES minutes. Deploy again once $holder merges."
+              else
+                echo "::error::Branch $BRANCH in $INFRA_REPO is still there after $WAIT_MINUTES minutes. An earlier deploy of this root is stuck and needs a person: https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/stuck-deployments.md"
+              fi
               exit 1
             fi
-            echo "Branch $BRANCH exists: an earlier request is in flight. Checking again in 15 seconds."
+            echo "Branch $BRANCH exists: an earlier request is in flight, or a hand apply has not merged. Checking again in 15 seconds."
             sleep 15
           done
 
