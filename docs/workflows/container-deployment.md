@@ -46,10 +46,14 @@ pull request, deploys nothing.
    Tags are immutable, so a re-run of the same commit pushes nothing.
 3. **Wait for the request branch to be free.** The request is made on a branch
    named after the service's root, `state-groups/<group>/<root>`. If that branch
-   already exists, an earlier request for the root is still in flight, and it
-   waits for the branch to go, up to a timeout the stub sets. If the branch is
-   still there at the timeout, it fails and says so, and a person deals with it;
-   see
+   already exists, an earlier request for the root is still in flight, or the
+   root was applied by hand from a feature branch that has not merged (the
+   branch is then a flag, one commit whose `Hand-applied-from:` trailer names
+   the feature branch). Either way it waits for the branch to go, up to a
+   timeout the stub sets. At the timeout it fails: for a flag, naming the
+   feature branch that holds the root, so the deploy is run again once that
+   merges; otherwise saying the earlier deploy is stuck, and a person deals
+   with it; see
    [stuck deployments](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/stuck-deployments.md).
 4. **Ask for the deploy.** In infra-data-dev, on that branch, it changes one file,
    `deployment-version-<environment>.json`:
