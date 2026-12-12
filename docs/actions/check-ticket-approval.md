@@ -16,10 +16,10 @@ not here.
 ## What it does
 
 ```
-setup-vortex-cli                       the CLI, unless it is already on PATH
-clone infra-data-prod                  into the runner's temp directory, with github-token
-vortex tkt is-approved <ticket> \      exit 0: the step passes
-  --data <clone> --started-by <actor>  anything else: the step and the job fail
+setup-vortex-cli                             the CLI, unless it is already on PATH
+clone <infra-data-prod-org>/infra-data-prod  into the runner's temp directory, with github-token
+vortex tkt is-approved <ticket> \            exit 0: the step passes
+  --data <clone> --started-by <actor>        anything else: the step and the job fail
 ```
 
 The clone goes in the runner's temp directory, not the workspace, so the
@@ -32,6 +32,7 @@ caller's own checkout is left exactly as it was.
   uses: TeamVortexSoftware/platform-actions/actions/check-ticket-approval@main
   with:
     ticket: ${{ inputs.ticket }}
+    infra-data-prod-org: ${{ vars.VTX_INFRA_DATA_PROD_GH_ORG }}
     linear-api-key: ${{ secrets.LINEAR_APPROVAL_CHECK_API_KEY }}
     github-token: ${{ secrets.VTX_INFRA_PROD_BOT_PAT }}   # in TeamVortexSoftware: VTX_INFRA_DEV_BOT_PAT
     npm-token: ${{ secrets.NPM_READ_TOKEN }}
@@ -48,6 +49,7 @@ The descriptions are in [action.yml](../../actions/check-ticket-approval/action.
 | --- | --- |
 | `ticket` | _required_ |
 | `started-by` | `github.triggering_actor` |
+| `infra-data-prod-org` | _required_: pass `vars.VTX_INFRA_DATA_PROD_GH_ORG` |
 | `linear-api-key` | _required_ |
 | `github-token` | _required_ |
 | `npm-token` | none: required unless the CLI is already on PATH |
@@ -57,7 +59,11 @@ The descriptions are in [action.yml](../../actions/check-ticket-approval/action.
 - **A Linear key.** The organization secret `LINEAR_APPROVAL_CHECK_API_KEY`: a
   key on the devops service account, kept for this check alone
   ([Linear, "Approval check"](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/providers/linear.md#approval-check)).
-- **A bot token that reads `TeamVortexSoftware/infra-data-prod`.** It also
+- **infra-data-prod's organization.** The organization variable
+  `VTX_INFRA_DATA_PROD_GH_ORG`, published in both organizations, passed as
+  `infra-data-prod-org`. It is an input because a composite action cannot read
+  `vars`.
+- **A bot token that reads infra-data-prod.** It also
   reads the Actions runs a repo's required workflows are checked against. Each
   organization uses its own bot, so neither org holds the other's token:
 
