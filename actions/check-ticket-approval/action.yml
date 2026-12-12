@@ -16,8 +16,12 @@
 # clean-tree check or checkout is unaffected.
 #
 # PUBLIC REPO. Nothing secret or account-specific is written here; the Linear
-# key and the GitHub token arrive as inputs, and which secrets hold them is the
-# caller's business (docs/actions/check-ticket-approval.md).
+# key, the GitHub token and infra-data-prod's organization arrive as inputs,
+# and which secrets and variables hold them is the caller's business
+# (docs/actions/check-ticket-approval.md). The organization is an input because
+# a composite action cannot read `vars`: the runner allows only github, inputs,
+# strategy, matrix, steps, job, runner and env in its steps
+# (actions/runner src/Runner.Worker/action_yaml.json).
 
 name: Check ticket approval
 description: Fail the job unless the ticket is approved, by the approver lists, for exactly what its Deploys line names.
@@ -35,10 +39,15 @@ inputs:
   linear-api-key:
     description: "Linear API key of the service account, to read the ticket and its comments."
     required: true
+  infra-data-prod-org:
+    description: >-
+      The GitHub organization infra-data-prod lives in. Pass the organization
+      variable vars.VTX_INFRA_DATA_PROD_GH_ORG.
+    required: true
   github-token:
     description: >-
-      Token able to read TeamVortexSoftware/infra-data-prod and the Actions
-      runs of TeamVortexSoftware repos (for required workflows): the
+      Token able to read infra-data-prod (in infra-data-prod-org) and the
+      Actions runs of TeamVortexSoftware repos (for required workflows): the
       production bot's.
     required: true
   npm-token:
@@ -61,8 +70,13 @@ runs:
       shell: bash
       env:
         GITHUB_TOKEN_IN: ${{ inputs.github-token }}
+        INFRA_DATA_PROD_ORG: ${{ inputs.infra-data-prod-org }}
       run: |
         set -euo pipefail
+        if [ -z "${INFRA_DATA_PROD_ORG}" ]; then
+          echo "::error::infra-data-prod-org is empty: pass vars.VTX_INFRA_DATA_PROD_GH_ORG"
+          exit 1
+        fi
         dir="${RUNNER_TEMP}/vtx-approval/infra-data-prod"
         rm -rf "${dir}"
         # The token goes in a header, never in the URL, so it is not written
@@ -71,7 +85,7 @@ runs:
         echo "::add-mask::${auth}"
         git -c http.extraheader="AUTHORIZATION: basic ${auth}" \
           clone --quiet --depth 1 --no-tags \
-          https://github.com/TeamVortexSoftware/infra-data-prod.git "${dir}"
+          "https://github.com/${INFRA_DATA_PROD_ORG}/infra-data-prod.git" "${dir}"
         echo "dir=${dir}" >> "$GITHUB_OUTPUT"
         echo "approver lists at $(git -C "${dir}" rev-parse HEAD)"
 

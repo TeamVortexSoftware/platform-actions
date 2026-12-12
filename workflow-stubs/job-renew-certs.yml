@@ -64,7 +64,7 @@ jobs:
             # parameters before the vtx:keep block must not be changed
             force: ${{ inputs.force || false }}
             # ---------------------------------------------- vtx:keep inputs ---
-            infra-repo: ${{ vars.VTX_INFRA_DEV_GH_ORG }}/${{ vars.VTX_INFRA_ENV == 'production' && 'infra-data-prod' || 'infra-data-dev' }}
+            infra-repo: ${{ vars.VTX_INFRA_ENV == 'production' && format('{0}/infra-data-prod', vars.VTX_INFRA_DATA_PROD_GH_ORG) || format('{0}/infra-data-dev', vars.VTX_INFRA_DEV_GH_ORG) }}
             bot-user: ${{ vars.VTX_INFRA_ENV == 'production' && vars.VTX_INFRA_PROD_BOT_USER || vars.VTX_INFRA_DEV_BOT_USER }}
             # ------------------------------------------------------ vtx:end ---
 
