@@ -22,6 +22,7 @@ it carries out, if any. The workflow stubs are:
 | [job-renew-certs](job-renew-certs.md) | daily: requesting renewal of TLS certificates | [Automated deployment](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#automated-deployment), in production |
 | [job-build-images](job-build-images.md) | building the platform's machine images, in development | [Automated deployment](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#automated-deployment), in development |
 | [job-apply-images](job-apply-images.md) | moving machines onto each new usable machine image | [Automated deployment](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#automated-deployment), in production |
+| [job-drift-detection](job-drift-detection.md) | nightly: checking every infra-data root for drift | none |
 | [container-deployment](container-deployment.md) | deploying container services, in development and production | [Automated deployment](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#automated-deployment), in production |
 
 Adding another is adding a stub to `workflow-stubs/`, the reusable workflow it
@@ -100,6 +101,7 @@ install still succeeds. Today:
 | [`repo-release`](repo-release.md)     | `vortex:build:all`                                                              |
 | [`promote-repo`](promote-repo.md) | `none` — spelled out, so a reader can tell it was decided rather than forgotten |
 | [`job-renew-certs`](job-renew-certs.md) | `none` |
+| [`job-drift-detection`](job-drift-detection.md) | `none` |
 
 So adopting a workflow that uses targets is two things: installing the stub,
 which is one command, and making sure the targets it calls exist and actually do
