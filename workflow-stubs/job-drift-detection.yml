@@ -48,6 +48,10 @@ jobs:
     job-drift-detection:
         uses: TeamVortexSoftware/platform-actions/.github/workflows/job-drift-detection.yml@main
 
+        permissions:
+            contents: read
+            id-token: write # the AWS sign-in
+
         # =====================================================================
         # SETTINGS — what each one does, and the value you get if you leave it
         # out. This list is refreshed on every `vortex repo gha update`, so it
