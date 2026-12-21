@@ -5,11 +5,9 @@
 # is refreshed from this template on every update — which is how a change here
 # reaches every repo that installed it. Inside a block the VALUES are yours.
 #
-# Which SETTINGS EXIST is not: an update reconciles the `with:` map against what
-# the called workflow declares, adding any it is missing at that workflow's own
-# default and removing any the workflow no longer declares. A setting the callee
-# does not declare is a workflow-file error, not a preference — GitHub refuses
-# the whole file over it. Your chosen values are never rewritten.
+# Which SETTINGS EXIST is not: they are the inputs the drift-detection action
+# declares, and the list below is refreshed with the rest of the file. Your
+# chosen values are never rewritten.
 #
 # To stop the file being managed at all, rename it to drop the `vtx-` prefix;
 # you keep a working workflow that is then entirely your own.
@@ -45,77 +43,86 @@ on:
 # ------------------------------------------------------------------ vtx:end ---
 
 jobs:
+    # The job is defined here, in the repo's own file, and its steps are the
+    # drift-detection action. It runs on the terraform-infra GitHub runners,
+    # whose runner group admits a job only when the workflow file that defines
+    # the job is on the group's list, and lists only its own organization's
+    # workflows. A reusable workflow in platform-actions would define the job in
+    # another organization's file, which production's group cannot list.
     job-drift-detection:
-        uses: TeamVortexSoftware/platform-actions/.github/workflows/job-drift-detection.yml@main
+        # ------------------------------------------------------ vtx:keep runner ---
+        # Label of the GitHub runner the job runs on: one whose terraform role
+        # can read every root.
+        runs-on: vtx-amazon-linux-2023-terraform
+        # ------------------------------------------------------------ vtx:end ---
 
         permissions:
             contents: read
             id-token: write # the AWS sign-in
 
-        # =====================================================================
-        # SETTINGS — what each one does, and the value you get if you leave it
-        # out. This list is refreshed on every `vortex repo gha update`, so it
-        # always describes the workflow you are actually calling. Your chosen
-        # values live in the block below it and are never overwritten.
-        #
-        # `roots` and `match` above the block come from the dispatch form; a
-        # scheduled run sets neither, and verifies every root.
-        #
-        #   runs-on              REQUIRED
-        #       Label of the GitHub runner the job runs on: one whose terraform
-        #       role can read every root.
-        #
-        #   alerts-account       REQUIRED
-        #       The AWS account whose alerts topic gets the message: the one
-        #       named in the repo's
-        #       data/outputs/aws/core-infra/<account>/alerting.json. Resolved
-        #       from the organization's VTX_INFRA_ENV, so the same file works in
-        #       either organization: dev in development, prod-default in
-        #       production.
-        #
-        #   alerts-profile       REQUIRED
-        #       The AWS profile that publishes to that topic.
-        #
-        #   aws-region           REQUIRED
-        #       AWS region the job's AWS profiles are created with.
-        #
-        #   bot-user             REQUIRED
-        #       GitHub user the apply-request commits are authored as.
-        # =====================================================================
+        # One drift run per repo at a time, and never cancelled: a stopped plan
+        # leaves its state lock behind.
+        concurrency:
+            group: job-drift-detection-${{ github.repository }}
+            cancel-in-progress: false
 
-        with:
-            # parameters before the vtx:keep block must not be changed
-            roots: ${{ inputs.roots || '' }}
-            match: ${{ inputs.match || '' }}
-            # ---------------------------------------------- vtx:keep inputs ---
-            runs-on: vtx-amazon-linux-2023-terraform
-            alerts-account: ${{ vars.VTX_INFRA_ENV == 'production' && 'prod-default' || 'dev' }}
-            alerts-profile: ${{ vars.VTX_INFRA_ENV == 'production' && 'prod-default-admin' || 'dev-admin' }}
-            aws-region: us-east-2
-            bot-user: ${{ vars.VTX_INFRA_ENV == 'production' && vars.VTX_INFRA_PROD_BOT_USER || vars.VTX_INFRA_DEV_BOT_USER }}
-            # ------------------------------------------------------ vtx:end ---
-
-        # =====================================================================
-        # SECRETS
-        #
-        #   ssh-key              REQUIRED
-        #       SSH key that can clone this repo with its submodules and push
-        #       branches to it.
-        #
-        #   npm-token            REQUIRED
-        #       npm token that can read the vortex CLI's package.
-        #
-        #   bot-token            REQUIRED
-        #       Bot PAT that can open a PR on this repo. A GITHUB_TOKEN will not
-        #       do — a PR it opens does not start the apply workflow.
-        # =====================================================================
-
-        # ------------------------------------------------- vtx:keep secrets ---
-        secrets:
-            ssh-key: ${{ secrets.SSH_PRIVATE_KEY }}
-            npm-token: ${{ secrets.NPM_READ_TOKEN }}
-            bot-token: ${{ vars.VTX_INFRA_ENV == 'production' && secrets.VTX_INFRA_PROD_BOT_PAT || secrets.VTX_INFRA_DEV_BOT_PAT }}
-        # ---------------------------------------------------------- vtx:end ---
+        steps:
+            # =================================================================
+            # SETTINGS — what each one does. This list is refreshed on every
+            # `vortex repo gha update`, so it always describes the action you
+            # are actually calling. Your chosen values live in the blocks below
+            # it and are never overwritten.
+            #
+            # `roots` and `match` come from the dispatch form; a scheduled run
+            # sets neither, and verifies every root. `vars` hands the action
+            # the variables its AWS sign-in reads.
+            #
+            #   alerts-account       REQUIRED
+            #       The AWS account whose alerts topic gets the message: the
+            #       one named in the repo's
+            #       data/outputs/aws/core-infra/<account>/alerting.json.
+            #       Resolved from the organization's VTX_INFRA_ENV, so the same
+            #       file works in either organization: dev in development,
+            #       prod-default in production.
+            #
+            #   alerts-profile       REQUIRED
+            #       The AWS profile that publishes to that topic.
+            #
+            #   aws-region           REQUIRED
+            #       AWS region the job's AWS profiles are created with.
+            #
+            #   bot-user             REQUIRED
+            #       GitHub user the apply-request commits are authored as.
+            #
+            #   ssh-key              REQUIRED
+            #       SSH key that can clone this repo with its submodules and
+            #       push branches to it.
+            #
+            #   npm-token            REQUIRED
+            #       npm token that can read the vortex CLI's package.
+            #
+            #   bot-token            REQUIRED
+            #       Bot PAT that can open a PR on this repo. A GITHUB_TOKEN will
+            #       not do — a PR it opens does not start the apply workflow.
+            # =================================================================
+            - name: Drift detection
+              uses: TeamVortexSoftware/platform-actions/actions/drift-detection@main
+              with:
+                  # parameters before the vtx:keep blocks must not be changed
+                  roots: ${{ inputs.roots || '' }}
+                  match: ${{ inputs.match || '' }}
+                  vars: ${{ toJSON(vars) }}
+                  # ---------------------------------------- vtx:keep settings ---
+                  alerts-account: ${{ vars.VTX_INFRA_ENV == 'production' && 'prod-default' || 'dev' }}
+                  alerts-profile: ${{ vars.VTX_INFRA_ENV == 'production' && 'prod-default-admin' || 'dev-admin' }}
+                  aws-region: us-east-2
+                  bot-user: ${{ vars.VTX_INFRA_ENV == 'production' && vars.VTX_INFRA_PROD_BOT_USER || vars.VTX_INFRA_DEV_BOT_USER }}
+                  # ------------------------------------------------ vtx:end ---
+                  # ------------------------------------- vtx:keep credentials ---
+                  ssh-key: ${{ secrets.SSH_PRIVATE_KEY }}
+                  npm-token: ${{ secrets.NPM_READ_TOKEN }}
+                  bot-token: ${{ vars.VTX_INFRA_ENV == 'production' && secrets.VTX_INFRA_PROD_BOT_PAT || secrets.VTX_INFRA_DEV_BOT_PAT }}
+                  # ------------------------------------------------ vtx:end ---
 
 ####   Your own jobs and edits go INSIDE the block below.  ####
 ####   Anything outside it is replaced on the next update.  ####
