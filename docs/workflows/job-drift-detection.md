@@ -67,10 +67,14 @@ organization's `VTX_INFRA_ENV`, so one file works in either organization:
 | `bot-user`, `bot-token` | the dev bot user and PAT | the prod bot user and PAT |
 
 `runs-on` is `vtx-amazon-linux-2023-terraform`, the terraform-infra GitHub
-runners. Their runner group admits only the workflows it lists, so the group
-lists the repo's `vtx-job-drift-detection.yml` and this repo's
-`job-drift-detection.yml`
+runners. Their runner group admits a job only when the workflow file that
+defines the job is on its list, and lists only its own organization's
+workflows. So, unlike most stubs, this one defines the job itself, and takes
+its steps from this repo's `drift-detection` action. The group lists the repo's
+`vtx-job-drift-detection.yml`
 ([GitHub runners](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/platform-construction/github-runners/README.md)).
+A reusable workflow here would define the job in this organization's file,
+which production's group cannot list.
 
 ## What it asks of the repo
 
@@ -83,4 +87,4 @@ lists the repo's `vtx-job-drift-detection.yml` and this repo's
 ## Where things live
 
 - The stub: [workflow-stubs/job-drift-detection.yml](../../workflow-stubs/job-drift-detection.yml)
-- The reusable workflow: [.github/workflows/job-drift-detection.yml](../../.github/workflows/job-drift-detection.yml)
+- The action, which is the job's steps: [actions/drift-detection/action.yml](../../actions/drift-detection/action.yml)
