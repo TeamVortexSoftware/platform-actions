@@ -1,0 +1,71 @@
+# From the vortex 'root-module-apply' workflow template. Install as vtx-root-module-apply.yml.
+# See platform-actions/docs/workflows/root-module-apply.md
+#
+# MANAGED BY `vortex repo gha update`. Everything outside a `vtx:keep` block
+# is refreshed from this template on every update — which is how a change here
+# reaches every repo that installed it. Inside a block the VALUES are yours.
+#
+# To stop the file being managed at all, rename it to drop the `vtx-` prefix;
+# you keep a working workflow that is then entirely your own.
+#
+# The job is defined here, not in a reusable workflow, because a GitHub runner
+# group admits a job by the file that defines it and can list only its own
+# organization's files. Everything the job does is in the shared action.
+
+# vtx:requires none
+#
+# This workflow works on an infra-data repo and runs nothing from the repo's
+# package.json. `none` is written out rather than left blank so a reader can
+# tell it was decided rather than forgotten.
+
+# ------------------------------------------------------------ vtx:keep name ---
+name: "[VTX] Root Module Apply"
+# ------------------------------------------------------------------ vtx:end ---
+
+# -------------------------------------------------------- vtx:keep triggers ---
+on:
+    # `opened` only: opening the request's PR is what asks for the apply.
+    # pull_request_target runs the default branch's copy of this file, which is
+    # the copy the runner group admits.
+    pull_request_target:
+        types: [opened]
+        branches: [main]
+# ------------------------------------------------------------------ vtx:end ---
+
+jobs:
+    root-module-apply:
+        # Only an apply request: a state-groups/<group>/<root> branch.
+        if: startsWith(github.head_ref, 'state-groups/')
+
+        # ------------------------------------------------ vtx:keep runner ---
+        # A runner whose Terraform role reaches every account the repo applies
+        # to, the management account included.
+        runs-on: vtx-amazon-linux-2023-terraform
+        # ---------------------------------------------------------- vtx:end ---
+
+        permissions:
+            contents: read # actions/checkout; pushes go with the SSH key
+            id-token: write # the AWS sign-in, on a runner without a machine role
+            pull-requests: write # says on the PR why a request was refused
+
+        # One apply per root at a time, and never cancelled: a stopped apply
+        # leaves its state lock behind.
+        concurrency:
+            group: root-module-apply-${{ github.head_ref }}
+            cancel-in-progress: false
+
+        steps:
+            - name: Checkout the infra-data repo
+              uses: actions/checkout@v4
+              with:
+                  submodules: true
+                  ssh-key: ${{ secrets.SSH_PRIVATE_KEY }}
+                  fetch-depth: 0
+
+            - name: Apply the root module
+              uses: TeamVortexSoftware/platform-actions/actions/root-module-apply@main
+              with:
+                  ssh-key: ${{ secrets.SSH_PRIVATE_KEY }}
+                  npm-token: ${{ secrets.NPM_READ_TOKEN }}
+                  aws-region: us-east-2
+                  vars: ${{ toJSON(vars) }}
