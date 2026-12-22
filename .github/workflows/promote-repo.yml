@@ -2,9 +2,9 @@
 
 # Two-org promotion for any service repo on the platform.
 #
-# Fast-forwards a development branch onto a release branch in the DEVELOPMENT
-# repo, publishes that branch to the development origin, then publishes it to
-# the PRODUCTION organization. That last push is what fires the production
+# Fast-forwards a release branch in the DEVELOPMENT repo to one chosen commit of
+# a development branch, publishes that branch to the development origin, then
+# publishes it to the PRODUCTION organization. That last push is what fires the production
 # deploy workflows — this file never deploys anything itself.
 #
 # A consuming repo calls this from a short stub in the PRODUCTION copy of the
@@ -26,27 +26,32 @@
 #   * PRODUCTION ORG ONLY. The stub is mirrored into the development repo by the
 #     promotion itself, so it must be inert there. Gate the calling job on the
 #     repo variable that identifies the production org.
-#   * FF-ONLY AT BOTH HOPS. source/target and dev-target/prod-target must never
-#     diverge. `--ff-only` fails loudly rather than inventing a merge commit.
+#   * FF-ONLY AT BOTH HOPS. Both target branches only ever move forward, to the
+#     chosen commit. `--ff-only` fails loudly rather than inventing a merge
+#     commit.
 #   * PUSHES RIDE A BOT PAT, NOT `GITHUB_TOKEN`. A GITHUB_TOKEN-authored push
 #     does NOT trigger downstream workflow runs — and firing the production
 #     deploys is the entire point of the last push.
 #   * THE TOKEN NEVER REACHES THE LOG. Remotes carry the token in their URL, so
 #     `set -x` is deliberately NOT enabled and no command echoes a remote URL.
-#   * THE SOURCE BRANCH IS NEVER FORCE-PUSHED. If it moved mid-run the push is
-#     rejected, which is the correct loud failure. Re-dispatch.
+#   * THE SOURCE BRANCH IS NEVER WRITTEN. The promotion only reads it.
 #
-# THE DEPLOYMENT COMMIT IS STANDARD, not an opt-in. Every promotion lands one
-# bookkeeping row on the source branch before promoting, so the promoted tip is
-# always authored by an identity the caller chooses. That exists because some
-# deployment platforms refuse a build whose commit author is not a member of the
-# target team — a promotion whose tip happened to carry an unauthorized author
-# shipped as blocked and never went live. Making the promotion author its own tip
-# closes that structurally. It also gives every repo an auditable promotion
-# record for free. Set `deployment-log-path` to an empty string to skip it.
+# IT PROMOTES ONE CHOSEN COMMIT (`sha`), AND NOTHING IS COMMITTED. The commit
+# must be a landing on the source branch's first-parent line (a commit that was
+# the branch's HEAD at some point, never one from inside a pull request), and it
+# must descend from production's target branch, so both target branches move to
+# it by fast-forward. `sha` is optional: blank means the source branch's tip as
+# it is when the run starts, resolved once; nothing that lands later is shipped.
+# A rollback is a revert landed on the source branch and promoted the same way.
 #
-# The commit touches THAT FILE AND NOTHING ELSE, deliberately: anything wider
-# would start firing the source branch's pipelines on every promotion.
+# The record of what shipped is the ticket that approved the commit and this
+# run. There is no deployment commit and no deployment log: the promoted commit
+# is exactly the one that was tested and approved.
+#
+# A CI-SKIP DIRECTIVE ON THE PROMOTED COMMIT REFUSES THE RUN. A skip directive is
+# a GitHub platform skip applied to the HEAD commit of a push, and the promoted
+# commit IS that HEAD, so it would silently cancel every production deploy while
+# this workflow reported success. Promote a later landing instead.
 #
 # `lfs` stays OPT-IN. It is needed only where the repo vendors binaries through
 # LFS; without it a production checkout would have dangling pointers, and with it
@@ -88,6 +93,15 @@ on:
         type: string
         required: false
         default: "main"
+      sha:
+        description: >-
+          The commit to promote, as a full 40-character id. It must be a landing
+          on the source branch's first-parent line that descends from
+          production's target branch. Blank means the source branch's tip as it
+          is when the run starts.
+        type: string
+        required: false
+        default: ""
       lfs:
         description: >-
           Mirror Git LFS objects to the production repository, before the target
@@ -96,45 +110,12 @@ on:
         type: boolean
         required: false
         default: false
-      deployment-log-path:
-        description: >-
-          Markdown log appended with one row per promotion, committed to the
-          source branch before promoting. Set to an empty string to skip the
-          commit.
-        type: string
-        required: false
-        default: "REPO_DEPLOYMENT_LOG.md"
-      deployment-log-description:
-        description: >-
-          Optional note for the log row and commit message. Blank becomes
-          "production deployment at <time> UTC".
-        type: string
-        required: false
-        default: ""
-      commit-author:
-        description: >-
-          Author of the deployment-log commit, as "Name <email>". Must be an
-          identity the production deploy platform accepts — Vercel refuses a
-          build whose commit author is not on its team.
-        type: string
-        required: false
-        default: ""
-      committer-name:
-        description: "git user.name for the deployment-log commit."
-        type: string
-        required: false
-        default: "platform-actions"
-      committer-email:
-        description: "git user.email for the deployment-log commit."
-        type: string
-        required: false
-        default: "platform-actions@users.noreply.github.com"
     secrets:
       bot-token:
         description: >-
-          Bot PAT with write on both repositories' target branch and on the
-          development repository's source branch. A GITHUB_TOKEN will not do —
-          commits it authors do not trigger the production deploys.
+          Bot PAT with read on the development repository and write on both
+          repositories' target branch. A GITHUB_TOKEN will not do — a push it
+          makes does not trigger the production deploys.
         required: true
     outputs:
       promoted-sha:
@@ -148,7 +129,7 @@ permissions:
 
 jobs:
   promote:
-    name: FF source onto target, then mirror to production
+    name: FF the chosen commit onto target, then mirror to production
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -175,9 +156,9 @@ jobs:
         with:
           repository: ${{ inputs.dev-owner }}/${{ inputs.dev-repo }}
           ref: ${{ inputs.target-branch }}
-          # Full history so both fast-forward merge-bases are present
-          # (source/target and dev-target/prod-target). A shallow clone would
-          # reject the fast-forward.
+          # Full history, so the source branch's first-parent line and both
+          # fast-forward merge-bases are present. A shallow clone would reject
+          # the fast-forward.
           fetch-depth: 0
           # Manage remote auth ourselves below, so every push is authored by the
           # PAT and checkout's persisted credentials are not inherited onto the
@@ -198,13 +179,9 @@ jobs:
           SOURCE_BRANCH: ${{ inputs.source-branch }}
           TARGET_BRANCH: ${{ inputs.target-branch }}
           WITH_LFS: ${{ inputs.lfs }}
-          LOG_PATH: ${{ inputs.deployment-log-path }}
           # Read through the environment and NEVER interpolated into the script
           # body, so a caller-supplied string cannot inject shell.
-          LOG_DESCRIPTION: ${{ inputs.deployment-log-description }}
-          COMMIT_AUTHOR: ${{ inputs.commit-author }}
-          COMMITTER_NAME: ${{ inputs.committer-name }}
-          COMMITTER_EMAIL: ${{ inputs.committer-email }}
+          PROMOTE_SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
 
@@ -212,9 +189,6 @@ jobs:
             echo "::error::secrets.bot-token is unset — cannot promote"
             exit 1
           }
-
-          git config user.name  "${COMMITTER_NAME}"
-          git config user.email "${COMMITTER_EMAIL}"
 
           # Tokened HTTPS remotes. The token stays inside the URLs; nothing
           # echoes them and `set -x` is deliberately not enabled, so the PAT
@@ -232,67 +206,74 @@ jobs:
             "+refs/heads/${SOURCE_BRANCH}:refs/remotes/origin/${SOURCE_BRANCH}" \
             "+refs/heads/${TARGET_BRANCH}:refs/remotes/origin/${TARGET_BRANCH}"
 
-          echo "source     (was) = $(git rev-parse "origin/${SOURCE_BRANCH}")"
+          git fetch --no-tags production \
+            "+refs/heads/${TARGET_BRANCH}:refs/remotes/production/${TARGET_BRANCH}"
+          prod_target="refs/remotes/production/${TARGET_BRANCH}"
+
+          echo "source     (now) = $(git rev-parse "origin/${SOURCE_BRANCH}")"
           echo "dev target (was) = $(git rev-parse HEAD)"
-          echo "prod target(was) = $(git ls-remote production "refs/heads/${TARGET_BRANCH}" | cut -f1)"
+          echo "prod target(was) = $(git rev-parse "$prod_target")"
+
+          # WHICH COMMIT, decided once. Blank means the source branch's tip as
+          # it is now, never re-read later in the run.
+          promoted="$(printf '%s' "${PROMOTE_SHA:-}" | tr -d '[:space:]')"
+          if [ -z "$promoted" ]; then
+            promoted="$(git rev-parse "origin/${SOURCE_BRANCH}")"
+            echo "No sha given: promoting ${SOURCE_BRANCH}'s tip as of now, ${promoted}."
+          fi
+          if ! printf '%s' "$promoted" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::sha must be a full 40-character commit id of a ${SOURCE_BRANCH} landing."
+            exit 1
+          fi
+
+          # A here-string, never `rev-list | grep -q`: under pipefail, grep
+          # leaving at the first match kills rev-list with SIGPIPE, and that
+          # reads as "no match".
+          landings="$(git rev-list --first-parent "origin/${SOURCE_BRANCH}")"
+          if ! grep -qx "$promoted" <<<"$landings"; then
+            echo "::error::${promoted} is not a landing on ${SOURCE_BRANCH}'s first-parent line. A commit from inside a pull request, or one not on ${SOURCE_BRANCH} at all, is never promoted."
+            exit 1
+          fi
+          # Judged against PRODUCTION's target branch, not the development
+          # repository's: after a run that moved the development target but
+          # failed to push production, a re-run with the same commit goes on.
+          if git merge-base --is-ancestor "$promoted" "$prod_target"; then
+            echo "::error::nothing to promote: production's ${TARGET_BRANCH} already has ${promoted}."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$prod_target" "$promoted"; then
+            echo "::error::${promoted} does not contain production's ${TARGET_BRANCH} ($(git rev-parse --short "$prod_target")), so it cannot be reached by fast-forward."
+            exit 1
+          fi
 
           # A CI-skip directive is a GitHub PLATFORM skip applied to the HEAD
-          # commit of a push. One sitting on a promoted tip silently cancels
-          # every downstream production job while this workflow still reports
-          # success. Capture the message into a variable first: piping git log
-          # straight into `grep -q` lets grep exit on the first match while git
-          # is still writing, and under `pipefail` that SIGPIPE reads as "no
-          # match".
+          # commit of a push, and the promoted commit is that HEAD: it would
+          # silently cancel every downstream production job while this workflow
+          # reported success. Capture the message into a variable first: piping
+          # git log straight into `grep -q` lets grep exit on the first match
+          # while git is still writing, and under `pipefail` that SIGPIPE reads
+          # as "no match".
           skip_re='\[(skip[ -]ci|ci[ -]skip|no[ -]ci|skip[ -]actions|actions[ -]skip)\]'
-          content_tip_msg="$(git log -1 --pretty=%B "origin/${SOURCE_BRANCH}")"
-          if printf '%s' "$content_tip_msg" | grep -qiE "$skip_re"; then
-            echo "::warning::${SOURCE_BRANCH}'s tip $(git rev-parse --short "origin/${SOURCE_BRANCH}") carries a CI-skip directive, so it never ran the source pipelines. Promoting it anyway — the content is unvalidated."
+          promoted_msg="$(git log -1 --pretty=%B "$promoted")"
+          if printf '%s' "$promoted_msg" | grep -qiE "$skip_re"; then
+            echo "::error::${promoted} carries a CI-skip directive in its message, which would cancel every production deploy. Promote a later landing."
+            exit 1
           fi
 
-          promoted="$(git rev-parse "origin/${SOURCE_BRANCH}")"
+          echo "Promoting \`${promoted}\`" >>"$GITHUB_STEP_SUMMARY"
 
-          # Optional bookkeeping commit on the source branch. It touches ONE
-          # file by design: anything wider would start firing the source
-          # branch's pipelines on every promotion.
-          if [ -n "${LOG_PATH}" ]; then
-            now_utc="$(date -u '+%Y-%m-%d %H:%M UTC')"
-            # Collapse newlines and pipes to spaces — either would break a
-            # markdown table row — then trim.
-            description="$(printf '%s' "${LOG_DESCRIPTION:-}" | tr '\n\r|' '   ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-            [ -n "$description" ] || description="production deployment at ${now_utc}"
-
-            # The description becomes the promoted HEAD's commit message, so it
-            # must not smuggle in the directive guarded against above.
-            if printf '%s' "$description" | grep -qiE "$skip_re"; then
-              echo "::error::the description carries a CI-skip directive, which would land on the promoted HEAD and cancel every downstream production job. Re-dispatch with a plain description."
-              exit 1
-            fi
-
-            git checkout --quiet -B promote-source "origin/${SOURCE_BRANCH}"
-            printf '| %s | %s |\n' "$now_utc" "$description" >>"${LOG_PATH}"
-            git add -- "${LOG_PATH}"
-            if [ -n "${COMMIT_AUTHOR}" ]; then
-              git commit --quiet --author="${COMMIT_AUTHOR}" -m "chore(deploy): ${description}"
-            else
-              git commit --quiet -m "chore(deploy): ${description}"
-            fi
-            promoted="$(git rev-parse HEAD)"
-
-            # Publish it to the source branch. Plain fast-forward push: a
-            # rejection means the branch moved mid-run — re-dispatch, never
-            # force.
-            git push --no-verify origin "HEAD:${SOURCE_BRANCH}"
-            echo "source     (now) = ${promoted}"
+          # Fast-forward the development repo's target branch. It must not be
+          # past the chosen commit: `merge --ff-only` would then leave it where
+          # it is, and that later commit would be pushed to production.
+          if ! git merge-base --is-ancestor HEAD "$promoted"; then
+            echo "::error::the development repo's ${TARGET_BRANCH} ($(git rev-parse --short HEAD)) is not an ancestor of ${promoted}, so it cannot be fast-forwarded to it."
+            exit 1
           fi
-
-          # Fast-forward the development repo's target branch. `--ff-only` fails
-          # loudly if it has diverged from the source branch, which must never
-          # happen.
           git checkout --quiet "${TARGET_BRANCH}"
           git merge --ff-only "$promoted"
 
           if [ "${WITH_LFS}" = "true" ]; then
-            # Pull the source branch's LFS objects into the local cache so the
+            # Pull the development repo's LFS objects into the local cache so the
             # explicit push below has them. `--no-verify` on the pushes skips
             # git-lfs's pre-push auto-upload, so the explicit push is the
             # authoritative upload.
