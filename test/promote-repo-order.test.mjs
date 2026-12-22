@@ -109,3 +109,15 @@ test('the promotion doc describes the same order as the workflow', () => {
       'push to the production org, so the doc and the workflow cannot drift.',
   );
 });
+
+// OPS-2007. The promotion ships the chosen commit itself: it commits nothing and
+// never writes the source branch. A deployment commit on top would make
+// production's HEAD a commit nobody tested or approved.
+test('the promotion commits nothing and never pushes the source branch', () => {
+  assert.doesNotMatch(workflow, /^\s*git commit\b/m, 'promote-repo.yml must not make a commit.');
+  assert.doesNotMatch(
+    workflow,
+    /git push[^\n]*SOURCE_BRANCH/,
+    'promote-repo.yml must not push the source branch.',
+  );
+});

@@ -20,19 +20,27 @@ you dispatch  →  .github/workflows/vtx-promote-repo.yml   (the stub, in the PR
                         ↓  uses:
               platform-actions/.github/workflows/promote-repo.yml   (all the logic)
                         ↓
-              FF develop → main on the DEVELOPMENT repo
+              check the chosen commit is a develop landing past production's main
+              FF main → the chosen commit on the DEVELOPMENT repo
               push main to the development org (origin)
               mirror LFS objects to the PRODUCTION org   (lfs: true only)
               push main to the PRODUCTION org (production remote)
 ```
 
-The workflow only makes a single, no-op commit by the production service user.
-It appends a line to `REPO_DEPLOYMENT_LOG.md`. **Pushing the target branch to
-the production organization is what triggers that repo's deploy workflows** —
-other than adding one empty commit, the promotion just moves refs. The empty
-commit is to satisfy a Vercel dependency in that the service account user is a
-member of the production Vercel team and so can trigger deployments on Vercel
-projects.
+You choose the commit to promote with `sha`, a full commit id; blank means
+`develop`'s tip as it is when the run starts. The commit must be a landing on
+`develop`'s first-parent line: a commit that was `develop`'s HEAD at some
+point, never one from inside a pull request. It must also contain production's
+`main`, so production only ever moves forward. A rollback is a revert landed on
+`develop` and promoted the same way. A commit whose message carries a CI-skip
+directive is refused, because GitHub would skip every production deploy on the
+push.
+
+The workflow commits nothing and writes nothing to `develop`: it only moves
+the two `main` refs to the chosen commit. **Pushing the target branch to the
+production organization is what triggers that repo's deploy workflows**, so
+what deploys is exactly the commit that was tested and approved. The record of
+what shipped is the ticket that approved it and the promotion's Actions run.
 
 Both hops are `--ff-only`. The two branches must never diverge, and a
 fast-forward that cannot happen fails loudly rather than inventing a merge
@@ -55,12 +63,11 @@ variable or from the event.
 `vortex repo gha update` keeps it current afterwards. Everything outside a
 `# vtx:keep <name>` … `# vtx:end` block is refreshed from the published stub;
 everything inside is yours. The `name` and the promotion itself — which repos it
-crosses, which branches it moves between, the log path, whether LFS objects are
+crosses, which branches it moves between, whether LFS objects are
 mirrored — sit inside blocks, so a repo on a different progression configures it
 here rather than installing a different stub.
 
-Dispatching takes one optional note for the deployment log, defaulting to a
-timestamp.
+Dispatching takes one optional field, `sha`: the commit to promote.
 
 ## Inputs
 
@@ -73,12 +80,8 @@ timestamp.
 | `prod-repo` | _required_ | Name of the production repository. |
 | `source-branch` | `develop` | Branch being promoted. |
 | `target-branch` | `main` | Branch promoted onto, in BOTH repositories. Pushing it to the production repository is what triggers the production deploys. |
+| `sha` | `""` | The commit to promote, as a full 40-character id. It must be a landing on the source branch's first-parent line that descends from production's target branch. Blank means the source branch's tip as it is when the run starts. |
 | `lfs` | `false` | Mirror Git LFS objects to the production repository, before the target branch is pushed there. Leave false unless the repo actually stores binaries through LFS. |
-| `deployment-log-path` | `REPO_DEPLOYMENT_LOG.md` | Markdown log appended with one row per promotion, committed to the source branch before promoting. Set to an empty string to skip the commit. |
-| `deployment-log-description` | `""` | Optional note for the log row and commit message. Blank becomes "production deployment at <time> UTC". |
-| `commit-author` | `""` | Author of the deployment-log commit, as "Name <email>". Must be an identity the production deploy platform accepts — Vercel refuses a build whose commit author is not on its team. |
-| `committer-name` | `platform-actions` | git user.name for the deployment-log commit. |
-| `committer-email` | `platform-actions@users.noreply.github.com` | git user.email for the deployment-log commit. |
 <!-- vtxmd:end -->
 
 ## Secrets
@@ -86,7 +89,7 @@ timestamp.
 <!-- vtxmd:workflow-inputs ../../.github/workflows/promote-repo.yml section=secrets -->
 | Secret | Required | Description |
 | --- | --- | --- |
-| `bot-token` | yes | Bot PAT with write on both repositories' target branch and on the development repository's source branch. A GITHUB_TOKEN will not do — commits it authors do not trigger the production deploys. |
+| `bot-token` | yes | Bot PAT with read on the development repository and write on both repositories' target branch. A GITHUB_TOKEN will not do — a push it makes does not trigger the production deploys. |
 <!-- vtxmd:end -->
 
 ## Outputs

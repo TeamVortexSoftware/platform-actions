@@ -33,8 +33,8 @@ name: "[VTX] Promote Repo (dev develop → dev main → prod main)"
 on:
     workflow_dispatch:
         inputs:
-            description:
-                description: 'REPO_DEPLOYMENT_LOG.md entry (blank → "production deployment at <time> UTC")'
+            sha:
+                description: "The commit to promote: a full 40-character id of a landing on the source branch. Blank → the source branch's tip as it is when the run starts"
                 type: string
                 required: false
                 default: ""
@@ -53,9 +53,8 @@ jobs:
         # always describes the workflow you are actually calling. Your chosen
         # values live in the block below it and are never overwritten.
         #
-        # The four above the block are not per-repo: the log note comes from the
-        # dispatch form, and the commit identity comes from organization
-        # variables so every promotion is authored the same way.
+        # The one above the block is not per-repo: the commit to promote comes
+        # from the dispatch form.
         #
         # WHICH REPOS THIS CROSSES. Required, and resolved from organization
         # variables plus the repo's own name, so the standard dual-repo flow
@@ -83,11 +82,15 @@ jobs:
         #       The branch promoted onto, in BOTH repositories. Pushing it to the
         #       production repository is what triggers the production deploys.
         #
-        # THE REST.
+        # WHICH COMMIT.
         #
-        #   deployment-log-path  default "REPO_DEPLOYMENT_LOG.md"
-        #       Markdown log gaining one row per promotion, committed to the
-        #       source branch before promoting. Empty string skips the commit.
+        #   sha                  default ""
+        #       The commit to promote, as a full 40-character id. It must be a
+        #       landing on the source branch's first-parent line that descends
+        #       from production's target branch. Blank means the source
+        #       branch's tip as it is when the run starts.
+        #
+        # THE REST.
         #
         #   lfs                  default false
         #       Mirror Git LFS objects to the production repository, before the
@@ -100,10 +103,7 @@ jobs:
 
         with:
             # parameters before the vtx:keep block must not be changed
-            deployment-log-description: ${{ inputs.description }}
-            commit-author: ${{ vars.VTX_INFRA_PROD_COMMIT_AUTHOR }}
-            committer-name: ${{ vars.VTX_INFRA_PROD_BOT_USER }}
-            committer-email: ${{ vars.VTX_INFRA_PROD_BOT_USER }}@users.noreply.github.com
+            sha: ${{ inputs.sha }}
             # ---------------------------------------------- vtx:keep inputs ---
             dev-owner: ${{ vars.VTX_INFRA_DEV_GH_ORG }}
             dev-repo: ${{ github.event.repository.name }}
@@ -111,7 +111,6 @@ jobs:
             prod-repo: ${{ github.event.repository.name }}
             source-branch: develop
             target-branch: main
-            deployment-log-path: REPO_DEPLOYMENT_LOG.md
             lfs: false
             # ------------------------------------------------------ vtx:end ---
 
@@ -119,9 +118,9 @@ jobs:
         # SECRETS
         #
         #   bot-token            REQUIRED
-        #       Bot PAT with write on both repositories' target branch and on the
-        #       development repository's source branch. A GITHUB_TOKEN will not
-        #       do — commits it authors do not trigger the production deploys.
+        #       Bot PAT with read on the development repository and write on both
+        #       repositories' target branch. A GITHUB_TOKEN will not do — a push
+        #       it makes does not trigger the production deploys.
         # =====================================================================
 
         # ------------------------------------------------- vtx:keep secrets ---
