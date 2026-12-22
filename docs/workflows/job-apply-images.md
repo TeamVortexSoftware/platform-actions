@@ -8,8 +8,7 @@ always built in the development infrastructure and shared with the accounts
 that use them. Each infra-data repo that installs it runs it either on a
 schedule or, in the repo that builds the images, after each build. Each run
 creates a no-op commit for each applicable root, followed by a PR, which
-triggers the centralized `root-module-apply.yml` mechanism for automated
-terraform applies.
+starts the repo's [root module apply](root-module-apply.md).
 
 A job that moves machines onto the newest usable copy of the machine image they
 boot. A root boots that copy on any apply, so this job requests the apply. It
@@ -53,7 +52,7 @@ page.
 2. For each, writes `job-apply-images.json` into the root as
    `{ "sha": <commit the job ran from>, "actions_log": <link to the run> }` on a
    branch named after the root, `state-groups/<group>/<root>`, and opens a PR.
-   That starts the repo's "Apply One Root Module" workflow, which applies the
+   That starts the repo's [root module apply](root-module-apply.md), which applies the
    root, commits its run-files and merges.
 
 If a root's branch already exists, an apply of it is in flight or stuck, or

@@ -19,7 +19,7 @@ It knows nothing about what issues a certificate.
 3. For each due root, writes `job-renew-certs.json` into the root as
    `{ "sha": <commit the job ran from>, "run": <link to the run> }` on a branch
    named after the root, `state-groups/<group>/<root>`, and opens a PR. That
-   starts the infra-data repo's "Apply One Root Module" workflow, which applies
+   starts the infra-data repo's [root module apply](root-module-apply.md), which applies
    the root, commits its run-files and merges — the same path a service deploy
    takes. The job itself never applies.
 
