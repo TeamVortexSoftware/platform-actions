@@ -1,0 +1,86 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-action.json
+
+# Apply a person's approved PR: check the approval, plan every root module it
+# changes again, apply only if each plan is the one that was approved, commit
+# what the applies wrote, and merge.
+#
+# The other way into the apply workflow, beside a state-groups/ request
+# (actions/root-module-apply). The stub starts it by workflow_dispatch on the
+# default branch, so this is always the default branch's copy.
+#   platform-actions/docs/workflows/root-module-apply.md
+
+name: Root module apply, from an approved PR
+description: Check a PR's approval, apply the root modules it changes if their plans are the approved ones, then merge it.
+
+inputs:
+  pr:
+    description: The PR's number.
+    required: true
+  ssh-key:
+    description: SSH key that can clone the repo with its submodules and push to its default branch.
+    required: true
+  npm-token:
+    description: npm token that can read the vortex CLI's package.
+    required: true
+  aws-region:
+    description: AWS region the job's AWS profiles are created with.
+    required: true
+  vars:
+    description: The calling repo's Actions variables, whole. Pass `toJSON(vars)`; the AWS role of each account is read from them.
+    required: true
+  plan-workflow:
+    description: The file name of the repo's plan workflow. Only an artifact from its runs counts as an approved plan.
+    required: false
+    default: vtx-root-module-plan.yml
+  default-branch:
+    description: The branch the PR merges into.
+    required: false
+    default: main
+
+runs:
+  using: composite
+  steps:
+    - name: Setup vortex terraform
+      uses: ./infra-as-code/.github/actions/setup-vortex-terraform
+      with:
+        NPM_TOKEN: ${{ inputs.npm-token }}
+        SSH_PRIVATE_KEY: ${{ inputs.ssh-key }}
+
+    # Before the sign-in and before the PR's branch is checked out: the approver
+    # list is the default branch's.
+    - name: Check the approval and fetch the approved plan
+      id: approved
+      shell: bash
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        PR: ${{ inputs.pr }}
+        DEFAULT_BRANCH: ${{ inputs.default-branch }}
+        PLAN_WORKFLOW: ${{ inputs.plan-workflow }}
+        APPROVED: ${{ runner.temp }}/approved-plan
+        GH_TOKEN: ${{ github.token }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: '"$ACTION_DIR/check-pr.sh"'
+
+    - name: Setup AWS profiles
+      uses: TeamVortexSoftware/platform-actions/actions/setup-aws-oidc-accounts@main
+      with:
+        oidc-role: platform
+        internal-role: terraform
+        aws-region: ${{ inputs.aws-region }}
+        vars: ${{ inputs.vars }}
+
+    - name: Apply and merge
+      shell: bash
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        PR: ${{ inputs.pr }}
+        PR_BRANCH: ${{ steps.approved.outputs.branch }}
+        HEAD_SHA: ${{ steps.approved.outputs.head-sha }}
+        DEFAULT_BRANCH: ${{ inputs.default-branch }}
+        APPROVED: ${{ runner.temp }}/approved-plan
+        OUT: ${{ runner.temp }}/apply-plan
+        GH_TOKEN: ${{ github.token }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        export PLAN_SCRIPTS="$ACTION_DIR/../root-module-plan"
+        "$ACTION_DIR/apply-pr.sh"
