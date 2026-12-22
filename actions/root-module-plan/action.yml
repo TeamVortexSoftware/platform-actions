@@ -1,0 +1,113 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-action.json
+
+# Plan every root module a person's PR changes, post the readable summary on the
+# PR, and keep each plan's fingerprint as an artifact of the run. The apply
+# compares its own plan with that fingerprint. No plan file is kept, and neither
+# the summary nor the fingerprint holds a value.
+#
+# The stub runs on pull_request_target, so this is always the default branch's
+# copy: a PR cannot change how its own plan is recorded. The tools are set up
+# from the default branch too, before the PR's branch is checked out.
+#   platform-actions/docs/workflows/root-module-plan.md
+#
+# An action, not a reusable workflow, for the reason in root-module-apply.
+
+name: Root module plan
+description: Plan the root modules a PR changes, post the summary, and keep the fingerprints for the apply.
+
+inputs:
+  pr:
+    description: The PR's number.
+    required: true
+  pr-branch:
+    description: The PR's branch.
+    required: true
+  head-sha:
+    description: The PR's head commit.
+    required: true
+  ssh-key:
+    description: SSH key that can clone the repo with its submodules.
+    required: true
+  npm-token:
+    description: npm token that can read the vortex CLI's package.
+    required: true
+  aws-region:
+    description: AWS region the job's AWS profiles are created with.
+    required: true
+  vars:
+    description: The calling repo's Actions variables, whole. Pass `toJSON(vars)`; the AWS role of each account is read from them.
+    required: true
+  default-branch:
+    description: The branch the PR merges into.
+    required: false
+    default: main
+
+runs:
+  using: composite
+  steps:
+    # The apply pushes its run-files to the PR's branch as it merges it. That
+    # push asks for a plan of a PR that is already done.
+    - name: Is the PR still open?
+      id: pr
+      shell: bash
+      env:
+        PR: ${{ inputs.pr }}
+        GH_TOKEN: ${{ github.token }}
+      run: echo "state=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq .state)" | tee -a "$GITHUB_OUTPUT"
+
+    - name: Setup vortex terraform
+      if: steps.pr.outputs.state == 'open'
+      uses: ./infra-as-code/.github/actions/setup-vortex-terraform
+      with:
+        NPM_TOKEN: ${{ inputs.npm-token }}
+        SSH_PRIVATE_KEY: ${{ inputs.ssh-key }}
+
+    - name: Setup AWS profiles
+      if: steps.pr.outputs.state == 'open'
+      uses: TeamVortexSoftware/platform-actions/actions/setup-aws-oidc-accounts@main
+      with:
+        oidc-role: platform
+        internal-role: terraform
+        aws-region: ${{ inputs.aws-region }}
+        vars: ${{ inputs.vars }}
+
+    - name: Plan the changed root modules
+      if: steps.pr.outputs.state == 'open'
+      shell: bash
+      env:
+        # Through env, never interpolated: a branch name is the PR author's text.
+        PR_BRANCH: ${{ inputs.pr-branch }}
+        HEAD_SHA: ${{ inputs.head-sha }}
+        DEFAULT_BRANCH: ${{ inputs.default-branch }}
+        OUT: ${{ runner.temp }}/root-module-plan
+        ACTION_DIR: ${{ github.action_path }}
+      run: |
+        "$ACTION_DIR/prepare-pr.sh"
+        "$ACTION_DIR/plan-roots.sh"
+
+    # Named for the commit it planned. The apply takes the one for the approved
+    # head commit.
+    - name: Keep the fingerprints
+      if: steps.pr.outputs.state == 'open'
+      uses: actions/upload-artifact@v4
+      with:
+        name: root-module-plan-${{ inputs.head-sha }}
+        path: ${{ runner.temp }}/root-module-plan
+        if-no-files-found: error
+        overwrite: true
+
+    - name: Post the summary
+      if: always() && steps.pr.outputs.state == 'open'
+      shell: bash
+      env:
+        PR: ${{ inputs.pr }}
+        HEAD_SHA: ${{ inputs.head-sha }}
+        OUT: ${{ runner.temp }}/root-module-plan
+        ACTION_DIR: ${{ github.action_path }}
+        OUTCOME: ${{ job.status }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        "$ACTION_DIR/summary.sh" > "$RUNNER_TEMP/plan-comment.md"
+        cat "$RUNNER_TEMP/plan-comment.md" >> "$GITHUB_STEP_SUMMARY"
+        gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/plan-comment.md"

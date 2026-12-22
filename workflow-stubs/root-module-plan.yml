@@ -1,0 +1,76 @@
+# From the vortex 'root-module-plan' workflow template. Install as vtx-root-module-plan.yml.
+# See platform-actions/docs/workflows/root-module-plan.md
+#
+# MANAGED BY `vortex repo gha update`. Everything outside a `vtx:keep` block
+# is refreshed from this template on every update — which is how a change here
+# reaches every repo that installed it. Inside a block the VALUES are yours.
+#
+# To stop the file being managed at all, rename it to drop the `vtx-` prefix;
+# you keep a working workflow that is then entirely your own.
+#
+# The job is defined here, not in a reusable workflow, because a GitHub runner
+# group admits a job by the file that defines it and can list only its own
+# organization's files. Everything the job does is in the shared action.
+
+# vtx:requires none
+#
+# This workflow works on an infra-data repo and runs nothing from the repo's
+# package.json. `none` is written out rather than left blank so a reader can
+# tell it was decided rather than forgotten.
+
+# ------------------------------------------------------------ vtx:keep name ---
+name: "[VTX] Root Module Plan"
+# ------------------------------------------------------------------ vtx:end ---
+
+# -------------------------------------------------------- vtx:keep triggers ---
+on:
+    # pull_request_target runs the default branch's copy of this file, so a PR
+    # cannot change how its own plan is recorded, and that is the copy the
+    # runner group admits.
+    pull_request_target:
+        types: [opened, synchronize, reopened, ready_for_review]
+        branches: [main]
+# ------------------------------------------------------------------ vtx:end ---
+
+jobs:
+    root-module-plan:
+        # A person's change, from this repo, that is ready for review.
+        if: >-
+            startsWith(github.head_ref, 'feature/')
+            && github.event.pull_request.head.repo.full_name == github.repository
+            && !github.event.pull_request.draft
+
+        # ------------------------------------------------ vtx:keep runner ---
+        # The runner the apply uses, so the plan reads what the apply will.
+        runs-on: vtx-amazon-linux-2023-terraform
+        # ---------------------------------------------------------- vtx:end ---
+
+        permissions:
+            contents: read
+            id-token: write # the AWS sign-in, on a runner without a machine role
+            pull-requests: write # posts the summary
+
+        # One plan per PR at a time, and never cancelled: a stopped plan leaves
+        # its state lock behind.
+        concurrency:
+            group: root-module-plan-${{ github.event.pull_request.number }}
+            cancel-in-progress: false
+
+        steps:
+            - name: Checkout the infra-data repo
+              uses: actions/checkout@v4
+              with:
+                  submodules: true
+                  ssh-key: ${{ secrets.SSH_PRIVATE_KEY }}
+                  fetch-depth: 0
+
+            - name: Plan the root modules this PR changes
+              uses: TeamVortexSoftware/platform-actions/actions/root-module-plan@main
+              with:
+                  pr: ${{ github.event.pull_request.number }}
+                  pr-branch: ${{ github.event.pull_request.head.ref }}
+                  head-sha: ${{ github.event.pull_request.head.sha }}
+                  ssh-key: ${{ secrets.SSH_PRIVATE_KEY }}
+                  npm-token: ${{ secrets.NPM_READ_TOKEN }}
+                  aws-region: us-east-2
+                  vars: ${{ toJSON(vars) }}

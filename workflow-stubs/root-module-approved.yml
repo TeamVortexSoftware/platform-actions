@@ -1,0 +1,47 @@
+# From the vortex 'root-module-approved' workflow template. Install as vtx-root-module-approved.yml.
+# See platform-actions/docs/workflows/root-module-approved.md
+#
+# MANAGED BY `vortex repo gha update`. Everything outside a `vtx:keep` block
+# is refreshed from this template on every update — which is how a change here
+# reaches every repo that installed it. Inside a block the VALUES are yours.
+#
+# To stop the file being managed at all, rename it to drop the `vtx-` prefix;
+# you keep a working workflow that is then entirely your own.
+
+# vtx:requires none
+#
+# This workflow works on an infra-data repo and runs nothing from the repo's
+# package.json. `none` is written out rather than left blank so a reader can
+# tell it was decided rather than forgotten.
+
+# ------------------------------------------------------------ vtx:keep name ---
+name: "[VTX] Root Module Approved"
+# ------------------------------------------------------------------ vtx:end ---
+
+# -------------------------------------------------------- vtx:keep triggers ---
+on:
+    pull_request_review:
+        types: [submitted]
+# ------------------------------------------------------------------ vtx:end ---
+
+jobs:
+    # Only a relay. GitHub runs a review's workflow from the PR's own copy,
+    # which the terraform-infra runner group never serves, so this starts the
+    # apply on the default branch. It decides nothing: the apply checks the
+    # approval itself.
+    start-apply:
+        if: >-
+            github.event.review.state == 'approved'
+            && startsWith(github.event.pull_request.head.ref, 'feature/')
+            && github.event.pull_request.head.repo.full_name == github.repository
+            && github.event.pull_request.base.ref == github.event.repository.default_branch
+        runs-on: ubuntu-latest
+        permissions: {}
+        steps:
+            - name: Start the apply
+              env:
+                  # A bot's token: GITHUB_TOKEN here belongs to the PR's copy.
+                  GH_TOKEN: ${{ vars.VTX_INFRA_ENV == 'production' && secrets.VTX_INFRA_PROD_BOT_PAT || secrets.VTX_INFRA_DEV_BOT_PAT }}
+                  PR: ${{ github.event.pull_request.number }}
+                  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+              run: gh workflow run vtx-root-module-apply.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" -f pr="$PR"

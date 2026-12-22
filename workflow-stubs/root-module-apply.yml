@@ -30,12 +30,23 @@ on:
     pull_request_target:
         types: [opened]
         branches: [main]
+    # An approved PR, started by vtx-root-module-approved.yml.
+    workflow_dispatch:
+        inputs:
+            pr:
+                description: The approved PR to apply and merge.
+                type: string
+                required: true
 # ------------------------------------------------------------------ vtx:end ---
 
 jobs:
     root-module-apply:
-        # Only an apply request: a state-groups/<group>/<root> branch.
-        if: startsWith(github.head_ref, 'state-groups/')
+        # An apply request (a state-groups/<group>/<root> branch), or an
+        # approved PR, from the default branch's copy of this file only.
+        if: >-
+            startsWith(github.head_ref, 'state-groups/')
+            || (github.event_name == 'workflow_dispatch'
+            && github.ref_name == github.event.repository.default_branch)
 
         # ------------------------------------------------ vtx:keep runner ---
         # A runner whose Terraform role reaches every account the repo applies
@@ -46,12 +57,15 @@ jobs:
         permissions:
             contents: read # actions/checkout; pushes go with the SSH key
             id-token: write # the AWS sign-in, on a runner without a machine role
-            pull-requests: write # says on the PR why a request was refused
+            pull-requests: write # says on the PR why it was refused
+            actions: read # the approved plan, an artifact of the plan's run
+            checks: read # an approved PR's required checks
+            statuses: read
 
-        # One apply per root at a time, and never cancelled: a stopped apply
-        # leaves its state lock behind.
+        # One apply per root, or per approved PR, at a time, and never
+        # cancelled: a stopped apply leaves its state lock behind.
         concurrency:
-            group: root-module-apply-${{ github.head_ref }}
+            group: root-module-apply-${{ github.head_ref || inputs.pr }}
             cancel-in-progress: false
 
         steps:
@@ -63,8 +77,19 @@ jobs:
                   fetch-depth: 0
 
             - name: Apply the root module
+              if: github.event_name != 'workflow_dispatch'
               uses: TeamVortexSoftware/platform-actions/actions/root-module-apply@main
               with:
+                  ssh-key: ${{ secrets.SSH_PRIVATE_KEY }}
+                  npm-token: ${{ secrets.NPM_READ_TOKEN }}
+                  aws-region: us-east-2
+                  vars: ${{ toJSON(vars) }}
+
+            - name: Apply the approved PR
+              if: github.event_name == 'workflow_dispatch'
+              uses: TeamVortexSoftware/platform-actions/actions/root-module-apply-pr@main
+              with:
+                  pr: ${{ inputs.pr }}
                   ssh-key: ${{ secrets.SSH_PRIVATE_KEY }}
                   npm-token: ${{ secrets.NPM_READ_TOKEN }}
                   aws-region: us-east-2
