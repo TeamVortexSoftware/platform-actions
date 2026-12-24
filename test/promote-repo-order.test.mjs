@@ -50,7 +50,7 @@ test('the LFS objects are mirrored to production before the branch is pushed', (
   const mirror = soleLineIndex(workflow, 'git lfs push --all production', 'LFS mirror');
   const push = soleLineIndex(
     workflow,
-    'git push --no-verify production "HEAD:${TARGET_BRANCH}"',
+    'git push --no-verify "$remote" "${PROMOTED}:refs/heads/${TARGET_BRANCH}"',
     'production branch push',
   );
 
@@ -101,12 +101,12 @@ test('both LFS steps stay behind the opt-in flag', () => {
 
 test('the promotion doc describes the same order as the workflow', () => {
   const mirror = soleLineIndex(doc, 'mirror LFS objects', 'documented LFS mirror');
-  const push = soleLineIndex(doc, 'push main to the PRODUCTION org', 'documented production push');
+  const push = soleLineIndex(doc, "push the target branch in the environment's repo", 'documented production push');
 
   assert.ok(
     mirror < push,
     'docs/workflows/promote-repo.md must list the LFS mirror before the ' +
-      'push to the production org, so the doc and the workflow cannot drift.',
+      'push of the target branch, so the doc and the workflow cannot drift.',
   );
 });
 
