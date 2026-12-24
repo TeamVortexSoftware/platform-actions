@@ -17,6 +17,7 @@ it carries out, if any. The workflow stubs are:
 | Workflow stub | What it is for | SDLC workflow |
 | --- | --- | --- |
 | [repo-verify](repo-verify.md) | verifying pull requests — lint, test, generate | none |
+| [promote-to-staging](promote-repo.md#to-staging) | promoting a commit to staging, in the development org | [Staging promotion](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#staging-promotion) |
 | [promote-repo](promote-repo.md) | promoting a repo to production across the two GitHub orgs | [Repo promotion](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#repo-promotion) |
 | [repo-release](repo-release.md) | releasing an artifact, and updating a Homebrew formula | [Internal package publish](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#internal-package-publish) |
 | [job-renew-certs](job-renew-certs.md) | daily: requesting renewal of TLS certificates | [Automated deployment](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#automated-deployment), in production |
@@ -30,7 +31,8 @@ it carries out, if any. The workflow stubs are:
 
 Adding another is adding a stub to `workflow-stubs/`, the reusable workflow it
 calls to `.github/workflows/`, and a page beside this one, `<name>.md` — the contract on this
-page does not change except for the table above.
+page does not change except for the table above. `promote-to-staging` shares
+`promote-repo`'s workflow and page: they are the same promotion, to different environments.
 
 ### Contents
 
@@ -102,6 +104,7 @@ install still succeeds. Today:
 | -------------------------------------------- | ------------------------------------------------------------------------------- |
 | [`repo-verify`](repo-verify.md)              | `vortex:lint:all` `vortex:test:all` `vortex:validate:all` `vortex:generate:all` |
 | [`repo-release`](repo-release.md)     | `vortex:build:all`                                                              |
+| [`promote-to-staging`](promote-repo.md) | `none` |
 | [`promote-repo`](promote-repo.md) | `none` — spelled out, so a reader can tell it was decided rather than forgotten |
 | [`job-renew-certs`](job-renew-certs.md) | `none` |
 | [`job-drift-detection`](job-drift-detection.md) | `none` |

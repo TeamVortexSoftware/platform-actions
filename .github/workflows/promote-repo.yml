@@ -1,14 +1,20 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
 
-# Two-org promotion for any service repo on the platform.
+# Promote one commit of a repo to the next deployment environment.
 #
-# Fast-forwards a release branch in the DEVELOPMENT repo to one chosen commit of
-# a development branch, publishes that branch to the development origin, then
-# publishes it to the PRODUCTION organization. That last push is what fires the production
-# deploy workflows — this file never deploys anything itself.
+# One run is one hop: it fast-forwards the branch tied to that environment to
+# one chosen commit of the branch before it.
 #
-# A consuming repo calls this from a short stub in the PRODUCTION copy of the
-# repo. The stub to paste, and the variables it depends on, are in:
+#   environment: stg    source branch -> target branch, both in the DEVELOPMENT repo
+#   environment: prod   the DEVELOPMENT repo's source branch -> the PRODUCTION
+#                       repo's target branch
+#
+# The push of the target branch is what fires the environment's deploy
+# workflows. This file never deploys anything itself.
+#
+# A consuming repo calls this from a short stub: promote-to-staging in the
+# DEVELOPMENT repo, promote-repo in the PRODUCTION copy. Both, and the variables
+# they depend on, are in:
 #   platform-actions/docs/workflows/promote-repo.md
 #
 # WHY THE ORG AND REPO NAMES ARE INPUTS. This repository is PUBLIC — that is
@@ -17,54 +23,69 @@
 # an outside reader could learn about how the platform is laid out therefore
 # comes in as an input from the caller rather than being written here.
 #
-# Design invariants, carried over from the proxon implementation this
-# generalizes. Each one is load-bearing:
+# Design invariants. Each one is load-bearing:
 #
-#   * MANUAL ONLY. Promotion is a deliberate gate. The stub should expose this
+#   * MANUAL ONLY. Promotion is a deliberate gate. A stub should expose this
 #     through `workflow_dispatch` and nothing else — no push, cron or
 #     repository_dispatch trigger.
-#   * PRODUCTION ORG ONLY. The stub is mirrored into the development repo by the
-#     promotion itself, so it must be inert there. Gate the calling job on the
-#     repo variable that identifies the production org.
-#   * FF-ONLY AT BOTH HOPS. Both target branches only ever move forward, to the
-#     chosen commit. `--ff-only` fails loudly rather than inventing a merge
-#     commit.
+#   * ONE ORG PER STUB. Every workflow file of the repo reaches both copies, so
+#     each stub must be inert in the other one. Gate the calling job on the
+#     variable that identifies the production org.
+#   * FF-ONLY. A target branch only ever moves forward, to the chosen commit.
+#     Every push is a plain one, never forced, so a branch that moved during the
+#     run fails it rather than being overwritten.
 #   * PUSHES RIDE A BOT PAT, NOT `GITHUB_TOKEN`. A GITHUB_TOKEN-authored push
-#     does NOT trigger downstream workflow runs — and firing the production
-#     deploys is the entire point of the last push.
+#     does NOT trigger downstream workflow runs — and firing the deploys is the
+#     entire point of the push.
 #   * THE TOKEN NEVER REACHES THE LOG. Remotes carry the token in their URL, so
 #     `set -x` is deliberately NOT enabled and no command echoes a remote URL.
-#   * THE SOURCE BRANCH IS NEVER WRITTEN. The promotion only reads it.
+#   * THE SOURCE BRANCH IS NEVER WRITTEN, AND NOTHING IS COMMITTED. The promoted
+#     commit is exactly the one that was tested.
 #
-# IT PROMOTES ONE CHOSEN COMMIT (`sha`), AND NOTHING IS COMMITTED. The commit
-# must be a landing on the source branch's first-parent line (a commit that was
-# the branch's HEAD at some point, never one from inside a pull request), and it
-# must descend from production's target branch, so both target branches move to
-# it by fast-forward. `sha` is optional: blank means the source branch's tip as
-# it is when the run starts, resolved once; nothing that lands later is shipped.
-# A rollback is a revert landed on the source branch and promoted the same way.
+# WHICH COMMIT. It must be on the source branch, and the target branch must be
+# able to fast-forward to it. It need not be the newest: blank means the source
+# branch's tip as it is when the run starts, resolved once, and nothing that
+# lands later is shipped. A rollback is a revert merged to the source branch and
+# promoted the same way.
 #
-# The record of what shipped is the ticket that approved the commit and this
-# run. There is no deployment commit and no deployment log: the promoted commit
-# is exactly the one that was tested and approved.
+# TO STAGING, the commit's required workflows and approvals are checked first, by
+# `vortex tkt is-approved --for stg` through actions/check-ticket-approval. A
+# ticket may name the commit; it is needed only when the repo requires approvals
+# for staging. TO PRODUCTION, this workflow takes no ticket and checks no
+# approval yet.
+#
+# A REPO WITHOUT STAGING promotes to production from its development branch, so
+# its source and target branches have different names. The development repo's own
+# copy of the target branch is tied to no environment there, and it moves to the
+# same commit in the same run, so both copies of the branch stay the same. When
+# the names are the same (a repo with staging: `main` to `main`), only the
+# production repo is written.
 #
 # A CI-SKIP DIRECTIVE ON THE PROMOTED COMMIT REFUSES THE RUN. A skip directive is
 # a GitHub platform skip applied to the HEAD commit of a push, and the promoted
-# commit IS that HEAD, so it would silently cancel every production deploy while
-# this workflow reported success. Promote a later landing instead.
+# commit IS that HEAD, so it would silently cancel every deploy while this
+# workflow reported success. Promote a later commit instead.
 #
-# `lfs` stays OPT-IN. It is needed only where the repo vendors binaries through
-# LFS; without it a production checkout would have dangling pointers, and with it
-# every other repo pays for a fetch it does not need. When it IS on, the mirror to
-# production runs BEFORE the branch push, because production's pre-receive hook
-# rejects a ref whose LFS objects it does not already hold. That order is an
-# invariant — reversing it breaks every promotion that carries a new LFS object.
+# `lfs` stays OPT-IN, and matters only to production: staging is the same repo.
+# It is needed only where the repo vendors binaries through LFS; without it a
+# production checkout would have dangling pointers, and with it every other repo
+# pays for a fetch it does not need. When it IS on, the mirror to production runs
+# BEFORE the branch push, because production's pre-receive hook rejects a ref
+# whose LFS objects it does not already hold. That order is an invariant —
+# reversing it breaks every promotion that carries a new LFS object.
 
 name: promote-repo
 
 on:
   workflow_call:
     inputs:
+      environment:
+        description: >-
+          The deployment environment to promote to: `stg`, in the development
+          repository, or `prod`, in the production repository.
+        type: string
+        required: false
+        default: "prod"
       dev-owner:
         description: "Owner of the development repository — the source of truth."
         type: string
@@ -74,62 +95,85 @@ on:
         type: string
         required: true
       prod-owner:
-        description: "Owner of the production repository — the promotion destination."
+        description: "Owner of the production repository. Required for `prod`; unused for `stg`."
         type: string
-        required: true
+        required: false
+        default: ""
       prod-repo:
-        description: "Name of the production repository."
+        description: "Name of the production repository. Required for `prod`; unused for `stg`."
         type: string
-        required: true
+        required: false
+        default: ""
       source-branch:
-        description: "Branch being promoted."
+        description: >-
+          Branch of the development repository the commit is promoted from. To
+          `prod`, a repo with a staging environment sets the branch staging runs.
         type: string
         required: false
         default: "develop"
       target-branch:
         description: >-
-          Branch promoted onto, in BOTH repositories. Pushing it to the
-          production repository is what triggers the production deploys.
+          Branch tied to the environment. Pushing it is what triggers the
+          deploys. To `prod`, when it differs from the source branch, the
+          development repository's branch of the same name moves with it.
         type: string
         required: false
         default: "main"
       sha:
         description: >-
-          The commit to promote, as a full 40-character id. It must be a landing
-          on the source branch's first-parent line that descends from
-          production's target branch. Blank means the source branch's tip as it
-          is when the run starts.
+          The commit to promote. It must be on the source branch, and the target
+          branch must be able to fast-forward to it. Blank, with no ticket, means
+          the source branch's tip as it is when the run starts.
+        type: string
+        required: false
+        default: ""
+      ticket:
+        description: >-
+          For `stg`, in place of `sha`: the ticket whose Deploys line names the
+          commit. Required when the repo requires approvals for staging.
+        type: string
+        required: false
+        default: ""
+      infra-data-prod-org:
+        description: "For `stg`: the GitHub organization of infra-data-prod, which holds the approver lists."
         type: string
         required: false
         default: ""
       lfs:
         description: >-
-          Mirror Git LFS objects to the production repository, before the target
-          branch is pushed there. Leave false unless the repo actually stores
-          binaries through LFS.
+          For `prod`: mirror Git LFS objects to the production repository, before
+          the target branch is pushed there. Leave false unless the repo actually
+          stores binaries through LFS.
         type: boolean
         required: false
         default: false
     secrets:
       bot-token:
         description: >-
-          Bot PAT with read on the development repository and write on both
-          repositories' target branch. A GITHUB_TOKEN will not do — a push it
-          makes does not trigger the production deploys.
+          Bot PAT with write on the branches the promotion moves. To `prod`, that
+          is both repositories; to `stg`, the development repository, plus read on
+          the infra-data repositories and on the repo's Actions runs. A
+          GITHUB_TOKEN will not do — a push it makes does not trigger the deploys.
         required: true
+      linear-api-key:
+        description: "For `stg`: Linear key of the approval check, to read a ticket."
+        required: false
+      npm-token:
+        description: "For `stg`: read token for the organization's npm packages, to install the vortex CLI."
+        required: false
     outputs:
       promoted-sha:
-        description: "The commit now on the target branch in both repositories."
+        description: "The commit now on the target branch."
         value: ${{ jobs.promote.outputs.promoted-sha }}
 
-# Cross-org read and write both ride the bot PAT over tokened HTTPS remotes, so
-# no repo-scoped GITHUB_TOKEN write is needed.
+# Every read and write rides the bot PAT over tokened HTTPS remotes, so no
+# repo-scoped GITHUB_TOKEN write is needed.
 permissions:
   contents: read
 
 jobs:
   promote:
-    name: FF the chosen commit onto target, then mirror to production
+    name: Fast-forward ${{ inputs.environment }} to the chosen commit
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -146,132 +190,175 @@ jobs:
       run:
         shell: bash
 
+    env:
+      # Read through the environment and NEVER interpolated into a script body,
+      # so a caller-supplied string cannot inject shell.
+      ENVIRONMENT: ${{ inputs.environment }}
+      SOURCE_BRANCH: ${{ inputs.source-branch }}
+      TARGET_BRANCH: ${{ inputs.target-branch }}
+
     steps:
-      # Check out the DEVELOPMENT repo at the target branch. `origin` is
-      # therefore the development repo; `production` is added in the script.
+      # `origin` is the DEVELOPMENT repo; `production` is added in the script.
       # Cross-org checkout needs the PAT — the default token cannot read another
       # organization.
       - name: Checkout the development repository
         uses: actions/checkout@v7
         with:
           repository: ${{ inputs.dev-owner }}/${{ inputs.dev-repo }}
-          ref: ${{ inputs.target-branch }}
-          # Full history, so the source branch's first-parent line and both
-          # fast-forward merge-bases are present. A shallow clone would reject
-          # the fast-forward.
+          ref: ${{ inputs.source-branch }}
+          # Full history, so the ancestry checks have every commit they compare.
           fetch-depth: 0
           # Manage remote auth ourselves below, so every push is authored by the
           # PAT and checkout's persisted credentials are not inherited onto the
           # second remote.
           persist-credentials: false
-          # LFS objects are fetched explicitly after the merge, when requested.
+          # LFS objects are fetched explicitly before they are mirrored.
           lfs: false
           token: ${{ secrets.bot-token }}
 
-      - name: Promote
-        id: promote
+      - name: Which commit
+        id: commit
         env:
           BOT_TOKEN: ${{ secrets.bot-token }}
           DEV_OWNER: ${{ inputs.dev-owner }}
           DEV_REPO: ${{ inputs.dev-repo }}
           PROD_OWNER: ${{ inputs.prod-owner }}
           PROD_REPO: ${{ inputs.prod-repo }}
-          SOURCE_BRANCH: ${{ inputs.source-branch }}
-          TARGET_BRANCH: ${{ inputs.target-branch }}
-          WITH_LFS: ${{ inputs.lfs }}
-          # Read through the environment and NEVER interpolated into the script
-          # body, so a caller-supplied string cannot inject shell.
           PROMOTE_SHA: ${{ inputs.sha }}
+          TICKET: ${{ inputs.ticket }}
         run: |
           set -euo pipefail
 
-          [ -n "${BOT_TOKEN}" ] || {
-            echo "::error::secrets.bot-token is unset — cannot promote"
-            exit 1
-          }
+          fail() { echo "::error::$1"; exit 1; }
+
+          [ -n "${BOT_TOKEN}" ] || fail "secrets.bot-token is unset — cannot promote"
+          sha="$(printf '%s' "${PROMOTE_SHA:-}" | tr -d '[:space:]')"
+          ticket="$(printf '%s' "${TICKET:-}" | tr -d '[:space:]')"
+
+          case "$ENVIRONMENT" in
+            prod)
+              if [ -z "$PROD_OWNER" ] || [ -z "$PROD_REPO" ]; then
+                fail "prod-owner and prod-repo are required to promote to prod."
+              fi
+              [ -z "$ticket" ] || fail "a promotion to prod does not take a ticket yet: give the commit."
+              ;;
+            stg)
+              [ "$SOURCE_BRANCH" != "$TARGET_BRANCH" ] || fail "source-branch and target-branch are both ${SOURCE_BRANCH}: nothing to promote."
+              ;;
+            *) fail "environment must be stg or prod, not '${ENVIRONMENT}'." ;;
+          esac
+          if [ -n "$sha" ] && [ -n "$ticket" ]; then
+            fail "give a ticket or a commit, not both."
+          fi
 
           # Tokened HTTPS remotes. The token stays inside the URLs; nothing
           # echoes them and `set -x` is deliberately not enabled, so the PAT
           # cannot leak to the run log.
           git remote set-url origin \
             "https://x-access-token:${BOT_TOKEN}@github.com/${DEV_OWNER}/${DEV_REPO}.git"
-          git remote add production \
-            "https://x-access-token:${BOT_TOKEN}@github.com/${PROD_OWNER}/${PROD_REPO}.git"
+          if [ "$ENVIRONMENT" = "prod" ]; then
+            git remote add production \
+              "https://x-access-token:${BOT_TOKEN}@github.com/${PROD_OWNER}/${PROD_REPO}.git"
+          fi
 
-          # Explicit refspecs rather than `git fetch origin <branch>`: that form
+          # An explicit refspec rather than `git fetch origin <branch>`: that form
           # only updates refs/remotes/* if the checked-out clone happens to be
           # configured with a matching fetch refspec, and actions/checkout writes
-          # a narrow one. Being explicit makes origin/<branch> exist regardless.
+          # a narrow one.
           git fetch --no-tags origin \
-            "+refs/heads/${SOURCE_BRANCH}:refs/remotes/origin/${SOURCE_BRANCH}" \
-            "+refs/heads/${TARGET_BRANCH}:refs/remotes/origin/${TARGET_BRANCH}"
+            "+refs/heads/${SOURCE_BRANCH}:refs/remotes/origin/${SOURCE_BRANCH}"
 
-          git fetch --no-tags production \
-            "+refs/heads/${TARGET_BRANCH}:refs/remotes/production/${TARGET_BRANCH}"
-          prod_target="refs/remotes/production/${TARGET_BRANCH}"
-
-          echo "source     (now) = $(git rev-parse "origin/${SOURCE_BRANCH}")"
-          echo "dev target (was) = $(git rev-parse HEAD)"
-          echo "prod target(was) = $(git rev-parse "$prod_target")"
-
-          # WHICH COMMIT, decided once. Blank means the source branch's tip as
-          # it is now, never re-read later in the run.
-          promoted="$(printf '%s' "${PROMOTE_SHA:-}" | tr -d '[:space:]')"
-          if [ -z "$promoted" ]; then
-            promoted="$(git rev-parse "origin/${SOURCE_BRANCH}")"
-            echo "No sha given: promoting ${SOURCE_BRANCH}'s tip as of now, ${promoted}."
-          fi
-          if ! printf '%s' "$promoted" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "::error::sha must be a full 40-character commit id of a ${SOURCE_BRANCH} landing."
-            exit 1
+          # The ticket's Deploys line names the commit; the approval check below
+          # reads it.
+          if [ -n "$ticket" ]; then
+            echo "ticket=${ticket}" >>"$GITHUB_OUTPUT"
+            exit 0
           fi
 
-          # A here-string, never `rev-list | grep -q`: under pipefail, grep
-          # leaving at the first match kills rev-list with SIGPIPE, and that
-          # reads as "no match".
-          landings="$(git rev-list --first-parent "origin/${SOURCE_BRANCH}")"
-          if ! grep -qx "$promoted" <<<"$landings"; then
-            echo "::error::${promoted} is not a landing on ${SOURCE_BRANCH}'s first-parent line. A commit from inside a pull request, or one not on ${SOURCE_BRANCH} at all, is never promoted."
-            exit 1
+          # Decided once. Blank means the source branch's tip as it is now, never
+          # re-read later in the run.
+          if [ -z "$sha" ]; then
+            sha="$(git rev-parse "origin/${SOURCE_BRANCH}")"
+            echo "No commit given: promoting ${SOURCE_BRANCH}'s tip as of now, ${sha}."
           fi
-          # Judged against PRODUCTION's target branch, not the development
-          # repository's: after a run that moved the development target but
-          # failed to push production, a re-run with the same commit goes on.
-          if git merge-base --is-ancestor "$promoted" "$prod_target"; then
-            echo "::error::nothing to promote: production's ${TARGET_BRANCH} already has ${promoted}."
-            exit 1
+          grep -Eq '^[0-9a-f]{7,40}$' <<<"$sha" || fail "'${sha}' is not a commit id."
+          full="$(git rev-parse --verify --quiet "${sha}^{commit}")" ||
+            fail "${sha} is not a commit on ${SOURCE_BRANCH}."
+          echo "sha=${full}" >>"$GITHUB_OUTPUT"
+
+      - name: Check staging's required workflows and approvals
+        id: check
+        if: ${{ inputs.environment == 'stg' }}
+        uses: TeamVortexSoftware/platform-actions/actions/check-ticket-approval@main
+        with:
+          environment: stg
+          ticket: ${{ steps.commit.outputs.ticket }}
+          repo: ${{ inputs.dev-repo }}
+          sha: ${{ steps.commit.outputs.sha }}
+          infra-data-prod-org: ${{ inputs.infra-data-prod-org }}
+          infra-data-dev-org: ${{ inputs.dev-owner }}
+          linear-api-key: ${{ secrets.linear-api-key }}
+          github-token: ${{ secrets.bot-token }}
+          npm-token: ${{ secrets.npm-token }}
+
+      - name: Promote
+        id: promote
+        env:
+          WITH_LFS: ${{ inputs.lfs }}
+          PROMOTED: ${{ steps.check.outputs.sha || steps.commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+
+          fail() { echo "::error::$1"; exit 1; }
+
+          grep -Eq '^[0-9a-f]{40}$' <<<"$PROMOTED" || fail "no commit to promote was resolved."
+
+          if [ "$ENVIRONMENT" = "prod" ]; then remote=production; else remote=origin; fi
+          source_ref="refs/remotes/origin/${SOURCE_BRANCH}"
+          target_ref="refs/remotes/${remote}/${TARGET_BRANCH}"
+          git fetch --no-tags "$remote" "+refs/heads/${TARGET_BRANCH}:${target_ref}"
+
+          echo "commit       = ${PROMOTED}"
+          echo "source (now) = $(git rev-parse "$source_ref")"
+          echo "target (was) = $(git rev-parse "$target_ref")"
+
+          git merge-base --is-ancestor "$PROMOTED" "$source_ref" ||
+            fail "${PROMOTED} is not on ${SOURCE_BRANCH}."
+          # Judged against the environment's own branch: after a run that moved
+          # the development repo's copy but failed to push production, a re-run
+          # with the same commit goes on.
+          if git merge-base --is-ancestor "$PROMOTED" "$target_ref"; then
+            fail "nothing to promote: ${ENVIRONMENT}'s ${TARGET_BRANCH} already has ${PROMOTED}."
           fi
-          if ! git merge-base --is-ancestor "$prod_target" "$promoted"; then
-            echo "::error::${promoted} does not contain production's ${TARGET_BRANCH} ($(git rev-parse --short "$prod_target")), so it cannot be reached by fast-forward."
-            exit 1
-          fi
+          git merge-base --is-ancestor "$target_ref" "$PROMOTED" ||
+            fail "${PROMOTED} does not contain ${ENVIRONMENT}'s ${TARGET_BRANCH} ($(git rev-parse --short "$target_ref")), so it cannot be reached by fast-forward."
 
           # A CI-skip directive is a GitHub PLATFORM skip applied to the HEAD
           # commit of a push, and the promoted commit is that HEAD: it would
-          # silently cancel every downstream production job while this workflow
-          # reported success. Capture the message into a variable first: piping
-          # git log straight into `grep -q` lets grep exit on the first match
-          # while git is still writing, and under `pipefail` that SIGPIPE reads
-          # as "no match".
+          # silently cancel every downstream job while this workflow reported
+          # success. A here-string, never `git log | grep -q`: under pipefail,
+          # grep leaving at the first match kills git with SIGPIPE, and that
+          # reads as "no match".
           skip_re='\[(skip[ -]ci|ci[ -]skip|no[ -]ci|skip[ -]actions|actions[ -]skip)\]'
-          promoted_msg="$(git log -1 --pretty=%B "$promoted")"
-          if printf '%s' "$promoted_msg" | grep -qiE "$skip_re"; then
-            echo "::error::${promoted} carries a CI-skip directive in its message, which would cancel every production deploy. Promote a later landing."
-            exit 1
+          promoted_msg="$(git log -1 --pretty=%B "$PROMOTED")"
+          if grep -qiE "$skip_re" <<<"$promoted_msg"; then
+            fail "${PROMOTED} carries a CI-skip directive in its message, which would cancel every deploy. Promote a later commit."
           fi
 
-          echo "Promoting \`${promoted}\`" >>"$GITHUB_STEP_SUMMARY"
-
-          # Fast-forward the development repo's target branch. It must not be
-          # past the chosen commit: `merge --ff-only` would then leave it where
-          # it is, and that later commit would be pushed to production.
-          if ! git merge-base --is-ancestor HEAD "$promoted"; then
-            echo "::error::the development repo's ${TARGET_BRANCH} ($(git rev-parse --short HEAD)) is not an ancestor of ${promoted}, so it cannot be fast-forwarded to it."
-            exit 1
+          # A repo without staging: the development repo's copy of the target
+          # branch moves too. It must not be past the chosen commit.
+          mirror=false
+          if [ "$ENVIRONMENT" = "prod" ] && [ "$SOURCE_BRANCH" != "$TARGET_BRANCH" ]; then
+            mirror=true
+            dev_ref="refs/remotes/origin/${TARGET_BRANCH}"
+            git fetch --no-tags origin "+refs/heads/${TARGET_BRANCH}:${dev_ref}"
+            git merge-base --is-ancestor "$dev_ref" "$PROMOTED" ||
+              fail "the development repo's ${TARGET_BRANCH} ($(git rev-parse --short "$dev_ref")) is not an ancestor of ${PROMOTED}, so it cannot be fast-forwarded to it."
           fi
-          git checkout --quiet "${TARGET_BRANCH}"
-          git merge --ff-only "$promoted"
 
+          echo "Promoting \`${PROMOTED}\` to ${ENVIRONMENT}" >>"$GITHUB_STEP_SUMMARY"
+
+          if [ "$ENVIRONMENT" != "prod" ]; then WITH_LFS=false; fi
           if [ "${WITH_LFS}" = "true" ]; then
             # Pull the development repo's LFS objects into the local cache so the
             # explicit push below has them. `--no-verify` on the pushes skips
@@ -280,10 +367,9 @@ jobs:
             git lfs fetch --all origin
           fi
 
-          # Publish the target branch to the development origin. On a repo
-          # following this pattern the development target branch maps to no
-          # environment, so this push is deploy-inert.
-          git push --no-verify origin "HEAD:${TARGET_BRANCH}"
+          if [ "$mirror" = "true" ]; then
+            git push --no-verify origin "${PROMOTED}:refs/heads/${TARGET_BRANCH}"
+          fi
 
           if [ "${WITH_LFS}" = "true" ]; then
             # Mirror the LFS objects to production BEFORE the branch push below.
@@ -291,15 +377,12 @@ jobs:
             # objects the server does not already hold (`GH008: Your push
             # referenced at least N unknown Git LFS objects`), and `--no-verify`
             # skips git-lfs's pre-push auto-upload, so nothing else sends them.
-            # Pushing the branch first fails the promotion half-way: the
-            # development refs have already advanced, production has not, and no
-            # production deploy runs. Order is load-bearing, not cosmetic.
+            # Order is load-bearing, not cosmetic.
             git lfs push --all production
           fi
 
-          # Publish to production. Authored by the PAT, so THIS push triggers
-          # the production deploy workflows.
-          git push --no-verify production "HEAD:${TARGET_BRANCH}"
+          # Authored by the PAT, so THIS push triggers the deploy workflows.
+          git push --no-verify "$remote" "${PROMOTED}:refs/heads/${TARGET_BRANCH}"
 
-          echo "promoted-sha=${promoted}" >>"$GITHUB_OUTPUT"
-          echo "SUCCEEDED — both target branches are now $(git rev-parse --short HEAD)"
+          echo "promoted-sha=${PROMOTED}" >>"$GITHUB_OUTPUT"
+          echo "SUCCEEDED — ${ENVIRONMENT}'s ${TARGET_BRANCH} is now ${PROMOTED}"

@@ -2,10 +2,14 @@
 
 **SDLC:** [Ticket approvals](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#ticket-approvals).
 
-`actions/check-ticket-approval` is one step a production deployment workflow
-runs before it ships anything. It fails the job unless the ticket is approved
-for exactly what its Deploys line names. It works from any repo, in either
-GitHub organization.
+`actions/check-ticket-approval` is one step a deployment workflow runs before it
+ships anything. It fails the job unless the ticket is approved for exactly what
+its Deploys line names, in the environment being deployed to. It works from any
+repo, in either GitHub organization.
+
+For staging (`environment: stg`) the required workflows and the number of
+approvals are staging's own, from `infra-data-dev`. A repo that requires no
+approvals there can be checked by `repo` and `sha`, without a ticket.
 
 The check is `vortex tkt is-approved`; the action only wires it up. What counts
 as an approval (the approver lists, how many, the person who started the run,
@@ -18,11 +22,12 @@ not here.
 ```
 setup-vortex-cli                             the CLI, unless it is already on PATH
 clone <infra-data-prod-org>/infra-data-prod  into the runner's temp directory, with github-token
+  and <infra-data-dev-org>/infra-data-dev    for stg
 vortex tkt is-approved <ticket> \            exit 0: the step passes
   --data <clone> --started-by <actor>        anything else: the step and the job fail
 ```
 
-The clone goes in the runner's temp directory, not the workspace, so the
+A clone goes in the runner's temp directory, not the workspace, so the
 caller's own checkout is left exactly as it was.
 
 ## Using it
@@ -47,12 +52,18 @@ The descriptions are in [action.yml](../../actions/check-ticket-approval/action.
 
 | Input | Default |
 | --- | --- |
-| `ticket` | _required_ |
+| `ticket` | none: required, except for `stg` with `repo` and `sha` |
+| `environment` | `prod` |
+| `repo` | none: with a ticket, its Deploys line must name this repo |
+| `sha` | none: for `stg`, in place of a ticket |
 | `started-by` | `github.triggering_actor` |
 | `infra-data-prod-org` | _required_: pass `vars.VTX_INFRA_DATA_PROD_GH_ORG` |
+| `infra-data-dev-org` | none: required for `stg` |
 | `linear-api-key` | _required_ |
 | `github-token` | _required_ |
 | `npm-token` | none: required unless the CLI is already on PATH |
+
+It outputs `sha`: the commit it checked, from the ticket or as given.
 
 ## What the job must have
 

@@ -23,7 +23,8 @@
 # The name carries the progression deliberately. This is a workflow_dispatch —
 # someone picks it out of the Actions sidebar and clicks Run — and the branch
 # flow is the one thing that says which promotion they are about to fire. A repo
-# configured for a different flow should say so here.
+# configured for a different flow should say so here: one with staging promotes
+# "dev main → prod main".
 
 # ------------------------------------------------------------ vtx:keep name ---
 name: "[VTX] Promote Repo (dev develop → dev main → prod main)"
@@ -34,7 +35,7 @@ on:
     workflow_dispatch:
         inputs:
             sha:
-                description: "The commit to promote: a full 40-character id of a landing on the source branch. Blank → the source branch's tip as it is when the run starts"
+                description: "The commit to promote, on the source branch. Blank → the source branch's tip as it is when the run starts"
                 type: string
                 required: false
                 default: ""
@@ -53,8 +54,12 @@ jobs:
         # always describes the workflow you are actually calling. Your chosen
         # values live in the block below it and are never overwritten.
         #
-        # The one above the block is not per-repo: the commit to promote comes
-        # from the dispatch form.
+        # The ones above the block are not per-repo: this stub promotes to
+        # production, and the commit to promote comes from the dispatch form.
+        #
+        #   environment          "prod" here
+        #       The deployment environment to promote to. The promote-to-staging
+        #       stub is the one for "stg".
         #
         # WHICH REPOS THIS CROSSES. Required, and resolved from organization
         # variables plus the repo's own name, so the standard dual-repo flow
@@ -76,19 +81,24 @@ jobs:
         # WHICH BRANCHES MOVE.
         #
         #   source-branch        default "develop"
-        #       The branch being promoted.
+        #       Branch of the development repository the commit is promoted
+        #       from. A repo with a staging environment sets the branch staging
+        #       runs, "main".
         #
         #   target-branch        default "main"
-        #       The branch promoted onto, in BOTH repositories. Pushing it to the
-        #       production repository is what triggers the production deploys.
+        #       The production repository's branch. Pushing it is what triggers
+        #       the production deploys. When it differs from source-branch (a
+        #       repo without staging), the development repository's branch of the
+        #       same name moves with it.
         #
         # WHICH COMMIT.
         #
         #   sha                  default ""
-        #       The commit to promote, as a full 40-character id. It must be a
-        #       landing on the source branch's first-parent line that descends
-        #       from production's target branch. Blank means the source
-        #       branch's tip as it is when the run starts.
+        #       The commit to promote. It must be on the source branch, and
+        #       production's target branch must be able to fast-forward to it.
+        #       Blank means the source branch's tip as it is when the run starts.
+        #
+        # STAGING ONLY, so blank here: ticket, infra-data-prod-org.
         #
         # THE REST.
         #
@@ -103,7 +113,10 @@ jobs:
 
         with:
             # parameters before the vtx:keep block must not be changed
+            environment: prod
             sha: ${{ inputs.sha }}
+            ticket: ""
+            infra-data-prod-org: ""
             # ---------------------------------------------- vtx:keep inputs ---
             dev-owner: ${{ vars.VTX_INFRA_DEV_GH_ORG }}
             dev-repo: ${{ github.event.repository.name }}

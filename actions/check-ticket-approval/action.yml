@@ -1,7 +1,11 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-action.json
 
-# Stop a production deployment unless its ticket is approved for exactly what it
-# ships.
+# Stop a deployment unless its ticket is approved for exactly what it ships.
+#
+# For production, a ticket is required. For staging (environment: stg) the
+# required workflows and approvals are staging's own, from infra-data-dev, and a
+# commit (repo and sha) may stand in for the ticket when the repo requires no
+# approvals there.
 #
 # The check itself is `vortex tkt is-approved`; this action only wires it up, so
 # every rule about what counts as an approval lives in the CLI and nowhere here.
@@ -28,8 +32,25 @@ description: Fail the job unless the ticket is approved, by the approver lists, 
 
 inputs:
   ticket:
-    description: "The ticket that approves this deployment, e.g. ops-123."
-    required: true
+    description: "The ticket that approves this deployment, e.g. ops-123. Optional only for stg, with repo and sha."
+    required: false
+    default: ""
+  environment:
+    description: "The environment being promoted to: prod or stg."
+    required: false
+    default: prod
+  repo:
+    description: "The repo being promoted. A ticket whose Deploys line names another one is refused. Required for stg without a ticket."
+    required: false
+    default: ""
+  sha:
+    description: "For stg, in place of a ticket: the full SHA of the commit being promoted."
+    required: false
+    default: ""
+  infra-data-dev-org:
+    description: "For stg: the GitHub organization infra-data-dev lives in."
+    required: false
+    default: ""
   started-by:
     description: >-
       GitHub login of whoever started the run. Their own approval does not
@@ -37,7 +58,7 @@ inputs:
     required: false
     default: ${{ github.triggering_actor }}
   linear-api-key:
-    description: "Linear API key of the service account, to read the ticket and its comments."
+    description: "Linear API key of the service account, to read the ticket and its comments. Unused without a ticket."
     required: true
   infra-data-prod-org:
     description: >-
@@ -57,6 +78,11 @@ inputs:
     required: false
     default: ""
 
+outputs:
+  sha:
+    description: "The SHA that was checked: the one on the ticket's Deploys line, or the one given. Empty for an artifact."
+    value: ${{ steps.approved.outputs.sha }}
+
 runs:
   using: composite
   steps:
@@ -65,31 +91,44 @@ runs:
       with:
         npm-token: ${{ inputs.npm-token }}
 
-    - name: Check out the approver lists (infra-data-prod)
+    - name: Check out the approver lists and settings
       id: data
       shell: bash
       env:
         GITHUB_TOKEN_IN: ${{ inputs.github-token }}
         INFRA_DATA_PROD_ORG: ${{ inputs.infra-data-prod-org }}
+        INFRA_DATA_DEV_ORG: ${{ inputs.infra-data-dev-org }}
+        ENVIRONMENT: ${{ inputs.environment }}
       run: |
         set -euo pipefail
         if [ -z "${INFRA_DATA_PROD_ORG}" ]; then
           echo "::error::infra-data-prod-org is empty: pass vars.VTX_INFRA_DATA_PROD_GH_ORG"
           exit 1
         fi
-        dir="${RUNNER_TEMP}/vtx-approval/infra-data-prod"
-        rm -rf "${dir}"
+        if [ "${ENVIRONMENT}" = "stg" ] && [ -z "${INFRA_DATA_DEV_ORG}" ]; then
+          echo "::error::infra-data-dev-org is empty: staging's settings live there"
+          exit 1
+        fi
         # The token goes in a header, never in the URL, so it is not written
         # into the clone's config or echoed by git.
         auth="$(printf 'x-access-token:%s' "${GITHUB_TOKEN_IN}" | base64 | tr -d '\n')"
         echo "::add-mask::${auth}"
-        git -c http.extraheader="AUTHORIZATION: basic ${auth}" \
-          clone --quiet --depth 1 --no-tags \
-          "https://github.com/${INFRA_DATA_PROD_ORG}/infra-data-prod.git" "${dir}"
-        echo "dir=${dir}" >> "$GITHUB_OUTPUT"
-        echo "approver lists at $(git -C "${dir}" rev-parse HEAD)"
+        fetch_data() {
+          local org="$1" repo="$2" key="$3" dir
+          dir="$(mktemp -d "${RUNNER_TEMP}/${repo}.XXXXXX")"
+          git -c http.extraheader="AUTHORIZATION: basic ${auth}" \
+            clone --quiet --depth 1 --no-tags \
+            "https://github.com/${org}/${repo}.git" "${dir}"
+          echo "${key}=${dir}" >> "$GITHUB_OUTPUT"
+          echo "${repo} at $(git -C "${dir}" rev-parse HEAD)"
+        }
+        fetch_data "${INFRA_DATA_PROD_ORG}" infra-data-prod dir
+        if [ "${ENVIRONMENT}" = "stg" ]; then
+          fetch_data "${INFRA_DATA_DEV_ORG}" infra-data-dev dev-dir
+        fi
 
-    - name: Is the ticket approved?
+    - name: Is it approved?
+      id: approved
       shell: bash
       env:
         LINEAR_API_KEY: ${{ inputs.linear-api-key }}
@@ -97,8 +136,22 @@ runs:
         TICKET: ${{ inputs.ticket }}
         STARTED_BY: ${{ inputs.started-by }}
         DATA: ${{ steps.data.outputs.dir }}
+        DEV_DATA: ${{ steps.data.outputs.dev-dir }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        REPO: ${{ inputs.repo }}
+        SHA: ${{ inputs.sha }}
       run: |
         set -euo pipefail
-        args=(tkt is-approved "${TICKET}" --data "${DATA}")
+        args=(tkt is-approved --data "${DATA}")
+        if [ -n "${TICKET}" ]; then args+=("${TICKET}"); fi
+        if [ "${ENVIRONMENT}" != "prod" ]; then
+          args+=(--for "${ENVIRONMENT}" --dev-data "${DEV_DATA}")
+        fi
+        if [ -n "${REPO}" ]; then args+=(--repo "${REPO}"); fi
+        if [ -n "${SHA}" ]; then args+=(--sha "${SHA}"); fi
         if [ -n "${STARTED_BY}" ]; then args+=(--started-by "${STARTED_BY}"); fi
+        # Once for the reader, once for the caller. Each is the whole check, so
+        # the SHA given out is one that passed.
         vortex "${args[@]}"
+        sha="$(vortex "${args[@]}" -o json | jq -r 'select(.deploys.kind == "repo") | .deploys.ref')"
+        echo "sha=${sha}" >> "$GITHUB_OUTPUT"
