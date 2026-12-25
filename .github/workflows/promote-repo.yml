@@ -147,6 +147,37 @@ on:
         type: boolean
         required: false
         default: false
+      # Accepted and ignored, for one more promotion of a repo whose production
+      # stub predates OPS-2007 (OPS-2065). A dispatch runs the stub on the
+      # production repo's default branch, and GitHub refuses a call that passes
+      # an input this workflow does not declare, so an old stub could never run
+      # the promotion that replaces it. Remove these once assets-static's
+      # production stub is the new one (OPS-2011).
+      deployment-log-path:
+        description: "Unused. Kept so a stub from before OPS-2007 can still call this workflow."
+        type: string
+        required: false
+        default: ""
+      deployment-log-description:
+        description: "Unused. Kept so a stub from before OPS-2007 can still call this workflow."
+        type: string
+        required: false
+        default: ""
+      commit-author:
+        description: "Unused. Kept so a stub from before OPS-2007 can still call this workflow."
+        type: string
+        required: false
+        default: ""
+      committer-name:
+        description: "Unused. Kept so a stub from before OPS-2007 can still call this workflow."
+        type: string
+        required: false
+        default: ""
+      committer-email:
+        description: "Unused. Kept so a stub from before OPS-2007 can still call this workflow."
+        type: string
+        required: false
+        default: ""
     secrets:
       bot-token:
         description: >-

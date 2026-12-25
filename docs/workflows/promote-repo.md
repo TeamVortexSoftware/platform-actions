@@ -114,6 +114,11 @@ everything inside is yours.
 | `ticket` | `""` | For `stg`, in place of `sha`: the ticket whose Deploys line names the commit. Required when the repo requires approvals for staging. |
 | `infra-data-prod-org` | `""` | For `stg`: the GitHub organization of infra-data-prod, which holds the approver lists. |
 | `lfs` | `false` | For `prod`: mirror Git LFS objects to the production repository, before the target branch is pushed there. Leave false unless the repo actually stores binaries through LFS. |
+| `deployment-log-path` | `""` | Unused. Kept so a stub from before OPS-2007 can still call this workflow. |
+| `deployment-log-description` | `""` | Unused. Kept so a stub from before OPS-2007 can still call this workflow. |
+| `commit-author` | `""` | Unused. Kept so a stub from before OPS-2007 can still call this workflow. |
+| `committer-name` | `""` | Unused. Kept so a stub from before OPS-2007 can still call this workflow. |
+| `committer-email` | `""` | Unused. Kept so a stub from before OPS-2007 can still call this workflow. |
 <!-- vtxmd:end -->
 
 ## Secrets
