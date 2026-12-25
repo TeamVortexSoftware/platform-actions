@@ -274,8 +274,14 @@ test('LFS objects reach production before the branch does, and staging needs non
 
 // ── the callers ──────────────────────────────────────────────────────────────
 
+// Declared only so a production stub from before OPS-2007 can still call the
+// workflow (OPS-2065). No current stub passes them. Remove with the inputs.
+const PRE_OPS_2007_INPUTS = [
+  'deployment-log-path', 'deployment-log-description', 'commit-author', 'committer-name', 'committer-email',
+];
+
 test('every setting a stub passes is declared, and every setting is written out', () => {
-  const declared = keysUnder(workflow, 'inputs:');
+  const declared = [...keysUnder(workflow, 'inputs:')].filter((n) => !PRE_OPS_2007_INPUTS.includes(n));
   for (const stub of ['promote-repo', 'promote-to-staging']) {
     const passed = keysUnder(read(`workflow-stubs/${stub}.yml`), 'with:');
     assert.deepEqual([...passed].sort(), [...declared].sort(), stub);
@@ -295,6 +301,19 @@ test('a stub installed before this change still calls the workflow', () => {
     [...text.matchAll(/^ {6}([\w-]+):\n(?:(?: {8}.*)?\n)*? {8}required: true/gm)].map((m) => m[1]);
   assert.deepEqual(required(block).filter((n) => !passed.has(n)), []);
   assert.deepEqual(required(secrets), ['bot-token']);
+});
+
+test('a production stub from before OPS-2007 still calls the workflow', () => {
+  // What assets-static's production stub passes until a promotion replaces it
+  // (OPS-2065). A dispatch runs that stub, so the promotion that installs the
+  // new one has to get past GitHub's input check with the old one.
+  const passed = [
+    'deployment-log-description', 'commit-author', 'committer-name', 'committer-email', 'dev-owner',
+    'dev-repo', 'prod-owner', 'prod-repo', 'source-branch', 'target-branch', 'deployment-log-path', 'lfs',
+  ];
+  const declared = keysUnder(workflow, 'inputs:');
+  for (const name of passed) assert.ok(declared.has(name), name);
+  for (const name of PRE_OPS_2007_INPUTS) assert.doesNotMatch(workflow, new RegExp(`inputs\\.${name}\\b`), name);
 });
 
 test('the staging stub runs only in development, and its one field is a ticket or a commit', () => {
