@@ -31,17 +31,18 @@ plan_text() {
 # GitHub refuses a comment over 65,536 characters. A plan that doesn't fit is
 # left to the log, by name.
 BUDGET=60000
+unchanged=()
 
 while IFS= read -r root; do
   [[ -n "$root" ]] || continue
   f="$OUT/$root/fingerprint.json"
   text=$(plan_text "$OUT/$root/plan.txt")
   n=$(jq '(.resources | length) + (.outputs | length)' "$f")
-  echo
   if [[ "$n" == 0 ]]; then
-    echo "- \`${root}\`: No changes. Your infrastructure matches the configuration."
+    unchanged+=("$root")
     continue
   fi
+  echo
   counts=$(grep -m1 '^Plan:' <<<"$text" || echo "${n} to change")
   echo "<details open><summary><code>${root}</code>: ${counts}</summary>"
   echo
@@ -58,5 +59,11 @@ while IFS= read -r root; do
   echo
   echo "</details>"
 done < "$OUT/roots.txt"
+if (( ${#unchanged[@]} )); then
+  echo
+  echo "**No changes:**"
+  echo
+  printf -- '- `%s`\n' "${unchanged[@]}"
+fi
 echo
 echo "[Full plans](${RUN_URL}). Approving this PR applies exactly these plans and merges it. If a plan has changed by then, nothing is applied."

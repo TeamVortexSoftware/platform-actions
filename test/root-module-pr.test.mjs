@@ -304,7 +304,7 @@ test('the summary names what changes, and a failed plan says so', () => {
   assert.match(ok.out, /<code>g\/one<\/code>: Plan: 0 to add, 1 to change, 0 to destroy\./);
   assert.match(ok.out, /````text\nTerraform used the selected providers[\s\S]*~ size = 1 -> 2[\s\S]*Plan: 0 to add, 1 to change, 0 to destroy\.\n````/);
   assert.doesNotMatch(ok.out, /\x1b|Refreshing state|Saved the plan|─/);
-  assert.match(ok.out, /`g\/two`: No changes\./);
+  assert.match(ok.out, /\*\*No changes:\*\*\n\n- `g\/two`\n/);
   assert.match(w.run(join(planDir, 'summary.sh'), { OUTCOME: 'failure' }).out, /cannot be applied/);
 });
 
