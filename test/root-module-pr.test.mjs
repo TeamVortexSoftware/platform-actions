@@ -298,7 +298,9 @@ test('a PR that may not be applied is refused', () => {
 test('the summary names what changes, and a failed plan says so', () => {
   const w = world({ 'g/one': 'aaa', 'g/two': 'none' });
   w.git(w.repo, 'checkout', '-q', 'feature/x');
-  assert.equal(w.run(join(planDir, 'plan-roots.sh')).code, 0);
+  const planned = w.run(join(planDir, 'plan-roots.sh'));
+  assert.equal(planned.code, 0, planned.out);
+  assert.match(planned.out, /\$ cd state-groups\/g\/one\n\$ vortex tfm init\n\$ vortex tfm plan --no-audit --fingerprint \S+ --summary \S+\n/);
   const ok = w.run(join(planDir, 'summary.sh'), { OUTCOME: 'success' });
   assert.equal(ok.code, 0, ok.out);
   assert.match(ok.out, /<code>g\/one<\/code>: Plan: 0 to add, 1 to change, 0 to destroy\./);

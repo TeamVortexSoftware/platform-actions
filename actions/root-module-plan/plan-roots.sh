@@ -25,8 +25,11 @@ while IFS= read -r root <&3; do
   mkdir -p "$dir"
   # A plan that has changes exits 1, as a plan that broke does. Only one that
   # worked writes its fingerprint.
-  (cd "state-groups/$root" && vortex tfm init && vortex tfm plan --no-audit \
-    --fingerprint "$dir/fingerprint.json" --summary "$dir/summary.json") 2>&1 \
+  plan=(vortex tfm plan --no-audit --fingerprint "$dir/fingerprint.json" --summary "$dir/summary.json")
+  # The log shows each command as it runs, so a reader can run the same plan.
+  (cd "state-groups/$root" \
+    && echo "\$ cd state-groups/${root}" && echo "\$ vortex tfm init" && vortex tfm init \
+    && echo "\$ ${plan[*]}" && "${plan[@]}") 2>&1 \
     | tee "$dir/plan.raw" || true
   echo "::endgroup::"
   # Terraform colors its output for the log; the PR comment needs plain text.

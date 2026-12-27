@@ -66,4 +66,4 @@ if (( ${#unchanged[@]} )); then
   printf -- '- `%s`\n' "${unchanged[@]}"
 fi
 echo
-echo "[Full plans](${RUN_URL}). Approving this PR applies exactly these plans and merges it. If a plan has changed by then, nothing is applied."
+echo "[CI log (full plan)](${RUN_URL}). Approving this PR applies exactly these plans and merges it. If a plan has changed by then, nothing is applied."
