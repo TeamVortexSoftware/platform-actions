@@ -14,6 +14,12 @@
 # the run is not one of them. Anything else, an error included, fails the step
 # and with it the job.
 #
+# IN AN EMERGENCY, an administrator may ship without an approval. With
+# emergency-reason set, the ticket and its approval are not checked at all.
+# Instead whoever started the run must be on the list of emergency
+# administrators (`vortex tkt is-emergency-administrator`), and the run's title
+# must start with `EMERGENCY:`, because that title is what raises the alert.
+#
 # The approver lists are read from a checkout of infra-data-prod (until the
 # platform API exists). It is cloned into the runner's temp directory, never
 # into the workspace: the caller's checkout stays exactly as it was, so a later
@@ -57,6 +63,14 @@ inputs:
       count.
     required: false
     default: ${{ github.triggering_actor }}
+  emergency-reason:
+    description: >-
+      Why this ships without an approval, in an emergency only. Start it with
+      EMERGENCY: and show it as the run's title, with run-name. When it is set,
+      the ticket and its approval are not checked, and the step passes only for
+      an emergency administrator. Empty means the normal check.
+    required: false
+    default: ""
   linear-api-key:
     description: "Linear API key of the service account, to read the ticket and its comments. Unused without a ticket."
     required: true
@@ -68,8 +82,8 @@ inputs:
   github-token:
     description: >-
       Token able to read infra-data-prod (in infra-data-prod-org) and the
-      Actions runs of TeamVortexSoftware repos (for required workflows): the
-      production bot's.
+      Actions runs of TeamVortexSoftware repos (for required workflows) and of
+      the calling repo (for an emergency run's title): the production bot's.
     required: true
   npm-token:
     description: >-
@@ -80,8 +94,14 @@ inputs:
 
 outputs:
   sha:
-    description: "The SHA that was checked: the one on the ticket's Deploys line, or the one given. Empty for an artifact."
+    description: "The SHA that was checked: the one on the ticket's Deploys line, or the one given. Empty for an artifact, and in an emergency."
     value: ${{ steps.approved.outputs.sha }}
+  files:
+    description: >-
+      For an artifact, the files that were approved, as a JSON array of
+      {"file", "sha256"}, each file by its path under the artifact's folder.
+      Empty for a repo, and in an emergency.
+    value: ${{ steps.approved.outputs.files }}
 
 runs:
   using: composite
@@ -99,8 +119,11 @@ runs:
         INFRA_DATA_PROD_ORG: ${{ inputs.infra-data-prod-org }}
         INFRA_DATA_DEV_ORG: ${{ inputs.infra-data-dev-org }}
         ENVIRONMENT: ${{ inputs.environment }}
+        EMERGENCY_REASON: ${{ inputs.emergency-reason }}
       run: |
         set -euo pipefail
+        # An emergency reads only the list of administrators, in infra-data-prod.
+        if [ -n "${EMERGENCY_REASON//[[:space:]]/}" ]; then ENVIRONMENT=prod; fi
         if [ -z "${INFRA_DATA_PROD_ORG}" ]; then
           echo "::error::infra-data-prod-org is empty: pass vars.VTX_INFRA_DATA_PROD_GH_ORG"
           exit 1
@@ -140,8 +163,40 @@ runs:
         ENVIRONMENT: ${{ inputs.environment }}
         REPO: ${{ inputs.repo }}
         SHA: ${{ inputs.sha }}
+        EMERGENCY_REASON: ${{ inputs.emergency-reason }}
       run: |
         set -euo pipefail
+
+        # The emergency switch: no ticket and no approval, so it answers here
+        # and never reaches the check below. A blank reason is no reason.
+        if [ -n "${EMERGENCY_REASON//[[:space:]]/}" ]; then
+          fail() { echo "::error::$1"; exit 1; }
+          how="type EMERGENCY: at the start of the emergency reason, then why, e.g. 'EMERGENCY: the api is down'"
+          why="${EMERGENCY_REASON#*EMERGENCY:}"
+          [ -n "${why//[[:space:]]/}" ] || fail "The emergency reason does not say why: ${how}."
+          # The title raises the alert, so it is read from GitHub, not assumed.
+          title="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq .display_title)" ||
+            fail "Could not read this run's title, so the emergency switch is refused."
+          case "${title}" in
+            EMERGENCY:*) ;;
+            *) fail "The emergency switch is refused: this run's title does not start with EMERGENCY:, so nobody would be alerted. Start a new run and ${how}. The workflow's run-name must show the reason as the title." ;;
+          esac
+          vortex tkt is-emergency-administrator --data "${DATA}" --started-by "${STARTED_BY}"
+          {
+            echo "## Emergency run: ships without an approval"
+            echo
+            echo "**Started by:** ${STARTED_BY}"
+            echo
+            echo "**Reason:**"
+            echo
+            printf '%s\n' "${EMERGENCY_REASON}" | sed 's/^/> /'
+            echo
+            echo "**Still to do:** the SDLC wants a ticket for this, and a second person's review within two business days."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning::Emergency run by ${STARTED_BY}: the ticket and its approval were not checked. Open a ticket, and have a second person review it within two business days."
+          exit 0
+        fi
+
         args=(tkt is-approved --data "${DATA}")
         if [ -n "${TICKET}" ]; then args+=("${TICKET}"); fi
         if [ "${ENVIRONMENT}" != "prod" ]; then
@@ -151,7 +206,12 @@ runs:
         if [ -n "${SHA}" ]; then args+=(--sha "${SHA}"); fi
         if [ -n "${STARTED_BY}" ]; then args+=(--started-by "${STARTED_BY}"); fi
         # Once for the reader, once for the caller. Each is the whole check, so
-        # the SHA given out is one that passed.
+        # the SHA and the files given out are ones that passed.
         vortex "${args[@]}"
-        sha="$(vortex "${args[@]}" -o json | jq -r 'select(.deploys.kind == "repo") | .deploys.ref')"
-        echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+        json="$(vortex "${args[@]}" -o json)"
+        sha="$(jq -r 'select(.deploys.kind == "repo") | .deploys.ref' <<<"${json}")"
+        files="$(jq -c '.files // empty' <<<"${json}")"
+        {
+          echo "sha=${sha}"
+          echo "files=${files}"
+        } >> "$GITHUB_OUTPUT"

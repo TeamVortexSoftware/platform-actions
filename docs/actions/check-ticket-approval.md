@@ -46,6 +46,50 @@ caller's own checkout is left exactly as it was.
 Put it before the first step that ships, in the same job, so a failed check
 stops the job before anything leaves.
 
+## In an emergency
+
+An administrator can ship without waiting for an approval. The workflow takes a
+written reason and passes it as `emergency-reason`. The action then checks no
+ticket and no approval, and passes only when both of these hold:
+
+- **Whoever started the run is an emergency administrator**: on
+  `production_emergency_administrators` in `infra-data-prod`, matched by person,
+  so any of their GitHub accounts counts
+  ([`vortex tkt is-emergency-administrator`](https://github.com/TeamVortexSoftware/config-utility/blob/main/docs/cli-usage/tkt.md#vortex-tkt-is-emergency-administrator)).
+- **The run's title starts with `EMERGENCY:`.** That title is what raises the
+  alert, so without it the switch is refused. The person types `EMERGENCY:` at
+  the start of the reason, and the workflow shows the reason as the title.
+
+It writes the reason and the person in the run's summary, with a reminder of the
+ticket and the review that are still owed
+([Emergencies](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#emergencies)).
+An empty reason means the normal check.
+
+A workflow adds the switch in three places:
+
+```yaml
+run-name: ${{ inputs.emergency-reason || format('Promote {0}', inputs.ticket) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ticket:
+        description: "The approved ticket"
+        required: false
+      emergency-reason:
+        description: "Emergency only, ships without approval: type EMERGENCY: and then why"
+        required: false
+
+# and, on the check:
+        with:
+          ticket: ${{ inputs.ticket }}
+          emergency-reason: ${{ inputs.emergency-reason }}
+```
+
+`run-name` belongs to the workflow a person starts, so a caller of a shared
+workflow sets it in the caller. In an emergency the outputs are empty, because
+nothing was approved: the workflow takes what to ship from its own inputs.
+
 ## Inputs
 
 The descriptions are in [action.yml](../../actions/check-ticket-approval/action.yml).
@@ -59,11 +103,17 @@ The descriptions are in [action.yml](../../actions/check-ticket-approval/action.
 | `started-by` | `github.triggering_actor` |
 | `infra-data-prod-org` | _required_: pass `vars.VTX_INFRA_DATA_PROD_GH_ORG` |
 | `infra-data-dev-org` | none: required for `stg` |
+| `emergency-reason` | none: the normal check |
 | `linear-api-key` | _required_ |
 | `github-token` | _required_ |
 | `npm-token` | none: required unless the CLI is already on PATH |
 
-It outputs `sha`: the commit it checked, from the ticket or as given.
+## Outputs
+
+| Output | |
+| --- | --- |
+| `sha` | the commit it checked, from the ticket or as given; empty for an artifact |
+| `files` | for an artifact, the files that were approved: a JSON array of `{"file", "sha256"}`, each file by its path under the artifact's folder. Ship exactly these, checking each one's SHA-256; empty for a repo |
 
 ## What the job must have
 
@@ -75,7 +125,8 @@ It outputs `sha`: the commit it checked, from the ticket or as given.
   `infra-data-prod-org`. It is an input because a composite action cannot read
   `vars`.
 - **A bot token that reads infra-data-prod.** It also
-  reads the Actions runs a repo's required workflows are checked against. Each
+  reads the Actions runs a repo's required workflows are checked against, and
+  the calling repo's own run, for an emergency run's title. Each
   organization uses its own bot, so neither org holds the other's token:
 
   | Org | Secret | Bot |
@@ -86,8 +137,8 @@ It outputs `sha`: the commit it checked, from the ticket or as given.
   `VTX_INFRA_DEV_BOT_PAT` reaches only the repos listed under it in
   `infra-data-dev/data/core-infra/repos.yml`; a repo adopting the check is
   added there.
-- **`gh` on the runner.** Required workflows are checked with it. GitHub's
-  runners have it.
+- **`gh` on the runner.** Required workflows and an emergency run's title are
+  read with it. GitHub's runners have it.
 - **AWS credentials, for an artifact.** An artifact's checksum is computed from
   its files on the development download site, with the AWS CLI. The job must
   already carry credentials that can list and read that bucket. A repo SHA
