@@ -15,12 +15,15 @@ recorded.
 
 1. Rebases the PR onto `main`, as the apply will.
 2. Plans each root module the PR can affect (`vortex tfm roots --since`).
-3. Comments on the PR with what each plan would change, by address, with no
-   values. The full plans are in the run's log.
+3. Comments on the PR with each plan as terraform printed it, in a plain-text
+   box: from its first result to its `Plan:` line and warnings, without the
+   init and refresh lines or color codes. Terraform hides every sensitive value.
+   A plan too long for a comment is left to the run's log, by name.
 4. Keeps each plan's fingerprint as an artifact of the run. The apply plans again
    and goes ahead only if its fingerprints are the same.
 
-No plan file is kept, because a plan file holds secret values in plain text.
+No plan file is kept, because a plan file holds secret values in plain text. The
+printed plan isn't kept in the run's artifact either.
 
 A plan that fails means the commit can't be applied. Push a fix.
 

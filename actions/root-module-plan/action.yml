@@ -1,9 +1,10 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-action.json
 
-# Plan every root module a person's PR changes, post the readable summary on the
-# PR, and keep each plan's fingerprint as an artifact of the run. The apply
-# compares its own plan with that fingerprint. No plan file is kept, and neither
-# the summary nor the fingerprint holds a value.
+# Plan every root module a person's PR changes, post each plan on the PR as
+# terraform printed it, and keep each plan's fingerprint as an artifact of the
+# run. The apply compares its own plan with that fingerprint. No plan file is
+# kept; terraform hides every sensitive value in what it prints, and the
+# fingerprint holds no value.
 #
 # The stub runs on pull_request_target, so this is always the default branch's
 # copy: a PR cannot change how its own plan is recorded. The tools are set up
@@ -13,7 +14,7 @@
 # An action, not a reusable workflow, for the reason in root-module-apply.
 
 name: Root module plan
-description: Plan the root modules a PR changes, post the summary, and keep the fingerprints for the apply.
+description: Plan the root modules a PR changes, post each plan, and keep the fingerprints for the apply.
 
 inputs:
   pr:
@@ -92,11 +93,13 @@ runs:
       uses: actions/upload-artifact@v4
       with:
         name: root-module-plan-${{ inputs.head-sha }}
-        path: ${{ runner.temp }}/root-module-plan
+        path: |
+          ${{ runner.temp }}/root-module-plan
+          !${{ runner.temp }}/root-module-plan/**/plan.txt
         if-no-files-found: error
         overwrite: true
 
-    - name: Post the summary
+    - name: Post the plans
       if: always() && steps.pr.outputs.state == 'open'
       shell: bash
       env:
@@ -106,8 +109,11 @@ runs:
         ACTION_DIR: ${{ github.action_path }}
         OUTCOME: ${{ job.status }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        JOB_ID: ${{ job.check_run_id }}
         GH_TOKEN: ${{ github.token }}
       run: |
-        "$ACTION_DIR/summary.sh" > "$RUNNER_TEMP/plan-comment.md"
+        # The comment links this job's log, where every plan is in full.
+        [[ -z "$JOB_ID" ]] || RUN_URL="$RUN_URL/job/$JOB_ID"
+        RUN_URL="$RUN_URL" "$ACTION_DIR/summary.sh" > "$RUNNER_TEMP/plan-comment.md"
         cat "$RUNNER_TEMP/plan-comment.md" >> "$GITHUB_STEP_SUMMARY"
         gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/plan-comment.md"
