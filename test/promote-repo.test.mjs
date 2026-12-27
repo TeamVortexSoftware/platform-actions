@@ -345,7 +345,7 @@ case "$*" in *"-o json") echo '{"deploys":{"kind":"repo","ref":"abc"}}' ;; esac
       encoding: 'utf8',
       env: {
         ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: join(dir, 'out'),
-        TICKET: '', STARTED_BY: 'me', DATA: '/p', DEV_DATA: '', ENVIRONMENT: 'prod', REPO: '', SHA: '', ...env,
+        TICKET: '', STARTED_BY: 'me', DATA: '/p', DEV_DATA: '', ENVIRONMENT: 'prod', REPO: '', SHA: '', EMERGENCY_REASON: '', ...env,
       },
     });
     return {
@@ -355,13 +355,13 @@ case "$*" in *"-o json") echo '{"deploys":{"kind":"repo","ref":"abc"}}' ;; esac
     };
   };
   assert.deepEqual(check({ TICKET: 'ops-1' }), {
-    code: 0, call: 'tkt is-approved --data /p ops-1 --started-by me', out: 'sha=abc',
+    code: 0, call: 'tkt is-approved --data /p ops-1 --started-by me', out: 'sha=abc\nfiles=',
   });
   const stg = { ENVIRONMENT: 'stg', DEV_DATA: '/d', REPO: 'app', SHA: 'abc' };
   assert.deepEqual(check(stg), {
     code: 0,
     call: 'tkt is-approved --data /p --for stg --dev-data /d --repo app --sha abc --started-by me',
-    out: 'sha=abc',
+    out: 'sha=abc\nfiles=',
   });
   writeFileSync(join(dir, 'refuse'), '');
   assert.deepEqual([check(stg).code, check(stg).out], [1, ''], 'a refusal gives out no commit');
