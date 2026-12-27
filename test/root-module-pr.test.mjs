@@ -29,7 +29,16 @@ case "$2" in
     n='[{"address":"aws_thing.a","actions":["update"]}]'; [ "$digest" = none ] && n='[]'
     echo "{\\"root\\":\\"$root\\",\\"digest\\":\\"$digest\\",\\"resources\\":$n,\\"outputs\\":[]}" > "$(arg --fingerprint "$@")"
     echo '{}' > "$(arg --summary "$@")"
-    [ "$digest" = none ] || exit 1 ;;
+    echo "aws_thing.a: Refreshing state... [id=a]"
+    if [ "$digest" = none ]; then
+      printf '\\033[1m\\033[32mNo changes.\\033[0m Your infrastructure matches the configuration.\\n'
+      exit 0
+    fi
+    printf 'Terraform used the selected providers to generate the following execution\\n'
+    printf '  # aws_thing.a will be updated in-place\\n  \\033[33m~\\033[0m resource "aws_thing" "a" {\\n      \\033[33m~\\033[0m size = 1 -> 2\\n    }\\n\\n'
+    printf '\\033[1mPlan:\\033[0m 0 to add, 1 to change, 0 to destroy.\\n'
+    printf '\\033[90m\\n─────────────────────\\033[0m\\n\\nSaved the plan to: /tmp/x/plan.tfplan\\n'
+    exit 1 ;;
   apply)
     [ -f "$FAKE/$key.apply" ] && exit "$(cat "$FAKE/$key.apply")"
     echo applied > AUDIT.log ;;
@@ -292,8 +301,10 @@ test('the summary names what changes, and a failed plan says so', () => {
   assert.equal(w.run(join(planDir, 'plan-roots.sh')).code, 0);
   const ok = w.run(join(planDir, 'summary.sh'), { OUTCOME: 'success' });
   assert.equal(ok.code, 0, ok.out);
-  assert.match(ok.out, /update {2}aws_thing\.a/);
-  assert.match(ok.out, /`g\/two`: no changes/);
+  assert.match(ok.out, /<code>g\/one<\/code>: Plan: 0 to add, 1 to change, 0 to destroy\./);
+  assert.match(ok.out, /````text\nTerraform used the selected providers[\s\S]*~ size = 1 -> 2[\s\S]*Plan: 0 to add, 1 to change, 0 to destroy\.\n````/);
+  assert.doesNotMatch(ok.out, /\x1b|Refreshing state|Saved the plan|─/);
+  assert.match(ok.out, /`g\/two`: No changes\./);
   assert.match(w.run(join(planDir, 'summary.sh'), { OUTCOME: 'failure' }).out, /cannot be applied/);
 });
 
