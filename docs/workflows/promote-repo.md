@@ -97,11 +97,9 @@ that isn't authorized is then reported, and doesn't stop the run.
 Don't leave `source-branch: develop` in a repo that has staging: the production
 run would move staging's branch too, without its checks.
 
-A stub installed before production took a ticket has no field for one. It still
-promotes, with a warning and no approval check, so that a promotion can deliver
-its replacement. Install the current one:
-`vortex repo gha update` doesn't add the new fields, because the form is in a
-block that is yours.
+A production stub from before tickets can't promote: the run stops and asks for
+an approved ticket. Install the current stub. `vortex repo gha update` doesn't
+add the ticket field, because the form is in a block that is yours.
 
 ## Installing it
 
@@ -149,11 +147,6 @@ everything inside is yours.
 | `infra-data-prod-org` | `""` | The GitHub organization of infra-data-prod, which holds the approver lists. |
 | `lfs` | `false` | For `prod`: mirror Git LFS objects to the production repository, before the target branch is pushed there. Leave false unless the repo actually stores binaries through LFS. |
 | `cli-version` | `""` | The vortex CLI version to use, such as 1.2.3. Empty: the newest. Production names one. |
-| `deployment-log-path` | `""` | Unused. Kept so a stub from before OPS-2007 can still call this workflow. |
-| `deployment-log-description` | `""` | Unused. Kept so a stub from before OPS-2007 can still call this workflow. |
-| `commit-author` | `""` | Unused. Kept so a stub from before OPS-2007 can still call this workflow. |
-| `committer-name` | `""` | Unused. Kept so a stub from before OPS-2007 can still call this workflow. |
-| `committer-email` | `""` | Unused. Kept so a stub from before OPS-2007 can still call this workflow. |
 <!-- vtxmd:end -->
 
 ## Secrets
