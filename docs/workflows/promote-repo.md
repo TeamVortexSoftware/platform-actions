@@ -1,6 +1,6 @@
 # Promoting a repo
 
-**SDLC workflows:** [Staging promotion](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#staging-promotion)
+**SDLC workflows:** [Development promotion](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#development-promotion)
 and [Repo promotion](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#repo-promotion).
 
 A deployment environment runs what is on its branch. Promotion moves a commit
