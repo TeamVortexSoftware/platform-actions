@@ -63,12 +63,6 @@
 # IN AN EMERGENCY, emergency-reason ships a commit to production without an
 # approval, for an emergency administrator only. The rules are the action's.
 #
-# ONE EXCEPTION, TO BE REMOVED (OPS-2068). A production stub installed before
-# this workflow took a ticket can pass only a commit, and the stub that replaces
-# it can reach production only by a promotion the old one starts. Such a stub is
-# recognized by not passing infra-data-prod-org, which every current stub does,
-# and is let through with a warning.
-#
 # A REPO WITHOUT STAGING promotes to production from its development branch, so
 # its source and target branches have different names. The development repo's own
 # copy of the target branch is tied to no environment there, and it moves to the
@@ -177,37 +171,6 @@ on:
         type: string
         required: false
         default: ""
-      # Accepted and ignored, for one more promotion of a repo whose production
-      # stub predates OPS-2007 (OPS-2065). A dispatch runs the stub on the
-      # production repo's default branch, and GitHub refuses a call that passes
-      # an input this workflow does not declare, so an old stub could never run
-      # the promotion that replaces it. Remove these once assets-static's
-      # production stub is the new one (OPS-2011).
-      deployment-log-path:
-        description: "Unused. Kept so a stub from before OPS-2007 can still call this workflow."
-        type: string
-        required: false
-        default: ""
-      deployment-log-description:
-        description: "Unused. Kept so a stub from before OPS-2007 can still call this workflow."
-        type: string
-        required: false
-        default: ""
-      commit-author:
-        description: "Unused. Kept so a stub from before OPS-2007 can still call this workflow."
-        type: string
-        required: false
-        default: ""
-      committer-name:
-        description: "Unused. Kept so a stub from before OPS-2007 can still call this workflow."
-        type: string
-        required: false
-        default: ""
-      committer-email:
-        description: "Unused. Kept so a stub from before OPS-2007 can still call this workflow."
-        type: string
-        required: false
-        default: ""
     secrets:
       bot-token:
         description: >-
@@ -288,7 +251,6 @@ jobs:
           PROMOTE_SHA: ${{ inputs.sha }}
           TICKET: ${{ inputs.ticket }}
           EMERGENCY_REASON: ${{ inputs.emergency-reason }}
-          INFRA_DATA_PROD_ORG: ${{ inputs.infra-data-prod-org }}
         run: |
           set -euo pipefail
 
@@ -298,7 +260,6 @@ jobs:
           sha="$(printf '%s' "${PROMOTE_SHA:-}" | tr -d '[:space:]')"
           ticket="$(printf '%s' "${TICKET:-}" | tr -d '[:space:]')"
           emergency="$(printf '%s' "${EMERGENCY_REASON:-}" | tr -d '[:space:]')"
-          check=true
 
           case "$ENVIRONMENT" in
             prod)
@@ -309,11 +270,7 @@ jobs:
                 # Nothing on a ticket was approved, so the commit is the form's.
                 ticket=""
               elif [ -z "$ticket" ]; then
-                [ -z "$INFRA_DATA_PROD_ORG" ] ||
-                  fail "a promotion to prod needs an approved ticket: name the commit on its Deploys line, have it approved, and give the ticket."
-                # A stub from before tickets (OPS-2068): see the header.
-                check=false
-                echo "::warning::This repo's promotion stub is from before production took a ticket, so no approval was checked. This promotion must carry the new stub."
+                fail "a promotion to prod needs an approved ticket: name the commit on its Deploys line, have it approved, and give the ticket."
               fi
               ;;
             stg)
@@ -343,8 +300,6 @@ jobs:
           git fetch --no-tags origin \
             "+refs/heads/${SOURCE_BRANCH}:refs/remotes/origin/${SOURCE_BRANCH}"
 
-          echo "check=${check}" >>"$GITHUB_OUTPUT"
-
           # The ticket's Deploys line names the commit; the approval check below
           # reads it.
           if [ -n "$ticket" ]; then
@@ -365,7 +320,6 @@ jobs:
 
       - name: Check the required workflows and approvals
         id: check
-        if: ${{ steps.commit.outputs.check == 'true' }}
         uses: $/actions/check-ticket-approval
         with:
           environment: ${{ inputs.environment }}
@@ -382,7 +336,7 @@ jobs:
 
       - name: Only authorized workflows run in production
         id: workflows
-        if: ${{ inputs.environment == 'prod' && steps.commit.outputs.check == 'true' }}
+        if: ${{ inputs.environment == 'prod' }}
         env:
           REPO: ${{ inputs.dev-repo }}
           DATA: ${{ steps.check.outputs.data-dir }}
