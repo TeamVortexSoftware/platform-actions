@@ -74,9 +74,8 @@ Only an emergency administrator can
 ([the rules](../actions/check-ticket-approval.md#in-an-emergency)).
 
 - **A repo with staging** sets `source-branch: main`, the branch staging runs.
-  Only production's `main` moves, and only to the commit staging is running, the
-  tip of that branch. If staging has moved on since the approval, name and
-  approve the new commit. An emergency can ship an earlier one.
+  Only production's `main` moves. Staging can move on after the approval without
+  affecting it.
 - **A repo without staging** leaves `source-branch: develop`. Development's
   `main` runs nothing there, and moves to the same commit in the same run, so the
   two copies of `main` stay the same.

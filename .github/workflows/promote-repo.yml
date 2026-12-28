@@ -68,8 +68,7 @@
 # copy of the target branch is tied to no environment there, and it moves to the
 # same commit in the same run, so both copies of the branch stay the same. When
 # the names are the same (a repo with staging: `main` to `main`), only the
-# production repo is written, and only the source branch's tip can go: that is
-# the commit staging is running. An emergency may ship an earlier one.
+# production repo is written.
 #
 # A CI-SKIP DIRECTIVE ON THE PROMOTED COMMIT REFUSES THE RUN. A skip directive is
 # a GitHub platform skip applied to the HEAD commit of a push, and the promoted
@@ -393,12 +392,6 @@ jobs:
 
           git merge-base --is-ancestor "$PROMOTED" "$source_ref" ||
             fail "${PROMOTED} is not on ${SOURCE_BRANCH}."
-          # A repo with staging ships what staging is running: its branch's tip.
-          if [ "$ENVIRONMENT" = "prod" ] && [ "$SOURCE_BRANCH" = "$TARGET_BRANCH" ] &&
-            [ -z "${EMERGENCY_REASON//[[:space:]]/}" ] &&
-            [ "$PROMOTED" != "$(git rev-parse "$source_ref")" ]; then
-            fail "staging is running $(git rev-parse "$source_ref"), not ${PROMOTED}. Name that commit on the ticket and have it approved."
-          fi
           # Judged against the environment's own branch: after a run that moved
           # the development repo's copy but failed to push production, a re-run
           # with the same commit goes on.

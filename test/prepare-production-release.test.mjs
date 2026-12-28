@@ -32,7 +32,7 @@ function prepare(env, { fails = false } = {}) {
     env: {
       ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_STEP_SUMMARY: join(dir, 'summary'),
       TICKET: 'ops-1', RELEASE: 'Repo', COMMIT: '', REPO: 'app', DATA: '/p', PACKAGE_BRANCHES: '',
-      RELEASES: 'Repo: app\nMac observer: observer-mac\n', SOURCE_BRANCH: 'develop', TARGET_BRANCH: 'main', ...env,
+      RELEASES: 'Repo: app\nMac observer: observer-mac\n', SOURCE_BRANCH: 'develop', ...env,
     },
   });
   return { code: r.status, log: r.stdout, args: readFileSync(join(dir, 'args'), 'utf8').trim().split('\n').join(' ') };
@@ -40,11 +40,11 @@ function prepare(env, { fails = false } = {}) {
 
 const START = 'tkt prepare-release ops-1 --repo app';
 
-test('the repo, without staging and with it', () => {
+test('the repo, from either branch', () => {
   assert.equal(prepare({}).args, `${START} --release app --data /p --branch develop`);
   assert.equal(
     prepare({ COMMIT: ' abc1234 ', SOURCE_BRANCH: 'main' }).args,
-    `${START} --release app --data /p --commit abc1234 --branch main --staging`,
+    `${START} --release app --data /p --commit abc1234 --branch main`,
   );
   assert.equal(prepare({ RELEASE: '', RELEASES: '' }).args, `${START} --release app --data /p --branch develop`);
 });

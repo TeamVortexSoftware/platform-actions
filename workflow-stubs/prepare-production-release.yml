@@ -93,10 +93,9 @@ jobs:
         # WHICH BRANCHES.
         #
         #   source-branch        default "develop"
-        #   target-branch        default "main"
-        #       As in the repo's promote-repo stub. A repo with staging sets
-        #       both to the branch staging runs, and then only what staging is
-        #       running can be named.
+        #       The branch the repo is promoted to production from, as in its
+        #       promote-repo stub. A repo with staging sets the branch staging
+        #       runs, "main".
         #
         #   package-branches     default "", source-branch
         #       Space-separated branches a package may be published from.
@@ -120,7 +119,6 @@ jobs:
                 Repo: ${{ github.event.repository.name }}
             infra-data-prod-org: ${{ vars.VTX_INFRA_DATA_PROD_GH_ORG }}
             source-branch: develop
-            target-branch: main
             package-branches: ""
             aws-role: ""
             aws-region: us-east-1

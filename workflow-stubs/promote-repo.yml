@@ -109,9 +109,8 @@ jobs:
         #   ticket               REQUIRED, except in an emergency
         #       The ticket whose Deploys line names the commit. It must be
         #       approved for exactly that commit, by people other than whoever
-        #       starts this run. The commit must be on the source branch (its
-        #       tip, for a repo with staging), and production's target branch
-        #       must be able to fast-forward to it.
+        #       starts this run. The commit must be on the source branch, and
+        #       production's target branch must be able to fast-forward to it.
         #
         #   emergency-reason     default ""
         #       Ships without an approval, for an emergency administrator only.

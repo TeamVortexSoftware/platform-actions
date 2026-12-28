@@ -7,7 +7,7 @@
 # is what people then approve, and what the production workflows ship. Nothing
 # is committed, and nothing ships from here.
 #
-# Every rule about what can be named (the commit staging is running, a package's
+# Every rule about what can be named (a commit on the right branch, a package's
 # own version, an artifact's files on the development download site) lives in
 # the CLI and nowhere here.
 #
@@ -45,11 +45,6 @@ on:
         type: string
         required: false
         default: "develop"
-      target-branch:
-        description: "Production's branch, as in the promote-repo stub. When it is the same as source-branch, the repo has staging, and only what staging is running can be named."
-        type: string
-        required: false
-        default: "main"
       package-branches:
         description: "Space-separated branches a package may be published from. Blank means source-branch."
         type: string
@@ -146,7 +141,6 @@ jobs:
           RELEASES: ${{ inputs.releases }}
           REPO: ${{ github.event.repository.name }}
           SOURCE_BRANCH: ${{ inputs.source-branch }}
-          TARGET_BRANCH: ${{ inputs.target-branch }}
           PACKAGE_BRANCHES: ${{ inputs.package-branches }}
           DATA: ${{ steps.data.outputs.dir }}
         run: |
@@ -174,6 +168,5 @@ jobs:
           else
             args+=(--branch "${SOURCE_BRANCH}")
           fi
-          if [ "${SOURCE_BRANCH}" = "${TARGET_BRANCH}" ]; then args+=(--staging); fi
 
           vortex "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

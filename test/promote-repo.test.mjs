@@ -246,15 +246,22 @@ test('to prod from main (a repo with staging): only production moves', () => {
   assert.deepEqual([w.at('dev'), w.at('prod')], [w.merge, w.merge]);
 });
 
-test('to prod from main: only what staging is running, except in an emergency', () => {
+test('to prod from main: an approved commit goes even after staging has moved on', () => {
   const w = world();
   assert.equal(w.promote({ ...STG, PROMOTE_SHA: w.merge }).code, 0);
-  const main = { ...GATED, SOURCE_BRANCH: 'main' };
-  assert.match(w.promote({ ...main, TICKET: 'OPS-1' }, { approved: w.first }).log, /staging is running/);
-  assert.equal(w.at('prod'), w.base);
-  const r = w.promote({ ...main, EMERGENCY_REASON: 'EMERGENCY: down', PROMOTE_SHA: w.first });
+  const r = w.promote({ ...GATED, SOURCE_BRANCH: 'main', TICKET: 'OPS-1' }, { approved: w.first });
   assert.equal(r.code, 0, r.log);
-  assert.equal(w.at('prod'), w.first);
+  assert.deepEqual([w.at('dev'), w.at('prod')], [w.merge, w.first]);
+});
+
+test('to prod in an emergency: the commit must still be on the preceding branch, and only forward', () => {
+  const w = world();
+  assert.equal(w.promote({ ...STG, PROMOTE_SHA: w.merge }).code, 0);
+  const now = { ...GATED, SOURCE_BRANCH: 'main', EMERGENCY_REASON: 'EMERGENCY: down' };
+  assert.match(w.promote({ ...now, PROMOTE_SHA: w.tip }).log, /is not on main/);
+  assert.equal(w.promote({ ...now, PROMOTE_SHA: w.merge }).code, 0);
+  assert.match(w.promote({ ...now, PROMOTE_SHA: w.first }).log, /already has/);
+  assert.equal(w.at('prod'), w.merge);
 });
 
 test('to prod: a ticket goes to the check, and only the commit it answers is promoted', () => {
