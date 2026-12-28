@@ -299,7 +299,7 @@ jobs:
                 ticket=""
               elif [ -z "$ticket" ]; then
                 [ -z "$INFRA_DATA_PROD_ORG" ] ||
-                  fail "a promotion to prod needs an approved ticket: name the commit on it with Prepare Production Release, have it approved, and give the ticket."
+                  fail "a promotion to prod needs an approved ticket: name the commit on its Deploys line, have it approved, and give the ticket."
                 # A stub from before tickets (OPS-2068): see the header.
                 check=false
                 echo "::warning::This repo's promotion stub is from before production took a ticket, so no approval was checked. This promotion must carry the new stub."

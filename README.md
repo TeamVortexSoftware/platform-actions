@@ -19,8 +19,6 @@ How to call what lives here — the caller stub, inputs, secrets and failure mod
   pull-request verification workflow
 - [Promoting a repo](docs/workflows/promote-repo.md) — `promote-repo.yml`, the
   shared promotion workflow, to staging and to production
-- [Preparing a production release](docs/workflows/prepare-production-release.md) —
-  `prepare-production-release.yml`, which names what ships on the release's ticket
 - [Releasing artifacts](docs/workflows/repo-release.md) —
   `repo-release.yml`, the shared release workflow
 - [Renewing certificates](docs/workflows/job-renew-certs.md) —

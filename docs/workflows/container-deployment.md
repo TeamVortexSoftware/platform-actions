@@ -92,15 +92,13 @@ A production deploy has no approval of its own. It is an
 [Automated deployment](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#automated-deployment), and the approval is the
 [repo promotion](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#repo-promotion) that started it:
 
-1. **A ticket** is made for the release.
-2. **The commit is recorded on the ticket.** Prepare production release, run in
-   the development organization, posts the commit being released on the ticket.
-3. **An approver approves the ticket** for that commit.
-4. **The promotion checks the approval** and pushes `main` to the production
+1. **A ticket** is made for the release, naming the commit.
+2. **An approver approves the ticket** for that commit.
+3. **The promotion checks the approval** and pushes `main` to the production
    organization; see [promote-repo](promote-repo.md). That push is the only
    thing that starts a production deploy.
-5. **This workflow** copies the version development runs into one file.
-6. **infra-data-prod's check** confirms the PR changes nothing else; then the
+4. **This workflow** copies the version development runs into one file.
+5. **infra-data-prod's check** confirms the PR changes nothing else; then the
    apply and the merge.
 
 What people do at each step, and the record each step leaves, is in the

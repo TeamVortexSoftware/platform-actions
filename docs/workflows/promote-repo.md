@@ -61,8 +61,7 @@ be promoted with a ticket. The check is
 
 ### To production
 
-The stub takes a **Ticket**. The commit is the one its Deploys line names, which
-[Prepare Production Release](prepare-production-release.md) writes there. Before
+The stub takes a **Ticket**. The commit is the one its Deploys line names. Before
 anything moves, [check-ticket-approval](../actions/check-ticket-approval.md)
 checks that enough people approved that commit for `prod`, none of them whoever
 started the run, and that the repo's required workflows passed for it. No ticket,
