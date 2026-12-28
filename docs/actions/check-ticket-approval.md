@@ -123,6 +123,7 @@ The descriptions are in [action.yml](../../actions/check-ticket-approval/action.
 | `linear-api-key` | _required_ |
 | `github-token` | _required_ |
 | `npm-token` | none: required unless the CLI is already on PATH |
+| `cli-version` | none: the newest; in production, name one |
 
 ## Outputs
 
@@ -131,6 +132,7 @@ The descriptions are in [action.yml](../../actions/check-ticket-approval/action.
 | `sha` | the commit it checked, from the ticket or as given; empty for an artifact |
 | `version` | for a package, the version that was approved; empty otherwise |
 | `files` | for an artifact, the files that were approved: a JSON array of `{"file", "sha256"}`, each file by its path under the artifact's folder. Ship exactly these, checking each one's SHA-256; empty for a repo or a package |
+| `data-dir` | the `infra-data-prod` checkout the check read, for a later step of the same job |
 
 ## What the job must have
 
