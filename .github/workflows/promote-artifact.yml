@@ -1,0 +1,256 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+
+# Copy one artifact's tested files from the development download site to the
+# production one, from an approved ticket. Nothing is built.
+#
+#   approved  the ticket is approved for the files on the development site now;
+#             those files are kept for the rest of the run
+#   script    only for an artifact that names one: the repo's own script changes
+#             files that cannot ship as they are, on the runner it needs
+#   ship      copies the files, update feeds last, clears the CDN, and compares
+#             what the production site serves with what was copied
+#
+# A consuming repo calls this from the vtx-promote-artifact stub; see
+#   platform-actions/docs/workflows/promote-artifact.md
+#
+# The check is `vortex tkt is-approved`, through actions/check-ticket-approval,
+# and what ships is its `files` output. IN AN EMERGENCY nothing was approved, so
+# the files are the ones on the development site when the run starts. The rules
+# are the action's.
+#
+# This repository is PUBLIC, so the buckets, the role, the CDN and the folders
+# come in as inputs from the caller rather than being written here.
+
+name: promote-artifact
+
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: "The artifact to ship: a name in `artifacts`."
+        type: string
+        required: true
+      artifacts:
+        description: >-
+          Every artifact the repo ships, as a JSON object. Each name maps to its
+          `folder` on both download sites, ending with `/`, and optionally its
+          `feeds` (the update feeds, copied last, in this order), its `script`
+          and the `runner` the script needs.
+        type: string
+        required: true
+      ticket:
+        description: "The ticket approved for this release. Required, except in an emergency."
+        type: string
+        required: false
+        default: ""
+      emergency-reason:
+        description: >-
+          In an emergency only: why this ships without an approval, starting with
+          `EMERGENCY:`. Only an emergency administrator may, and the caller must
+          show it as the run's title.
+        type: string
+        required: false
+        default: ""
+      infra-data-prod-org:
+        description: "The GitHub organization of infra-data-prod, which holds the approver lists."
+        type: string
+        required: true
+      aws-role:
+        description: "ARN of the AWS role that reads the development download site and writes the production one."
+        type: string
+        required: true
+      aws-region:
+        description: "The AWS region of the download sites' buckets."
+        type: string
+        required: true
+      source-bucket:
+        description: "The development download site's bucket."
+        type: string
+        required: true
+      destination-bucket:
+        description: "The production download site's bucket."
+        type: string
+        required: true
+      cloudfront-distribution-id:
+        description: "The production download site's CloudFront distribution."
+        type: string
+        required: true
+      site:
+        description: "The production download site's address, such as `https://downloads.example.com`."
+        type: string
+        required: true
+    secrets:
+      bot-token:
+        description: "Bot PAT that reads infra-data-prod and the calling repository's Actions runs."
+        required: true
+      linear-api-key:
+        description: "Linear key of the approval check, to read the ticket."
+        required: true
+      npm-token:
+        description: "Read token for the organization's npm packages, to install the vortex CLI."
+        required: false
+      script-env:
+        description: "What the repo's script needs in its environment, one `NAME=value` per line."
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  approved:
+    name: Check the approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # the AWS sign-in
+    steps:
+      # Another branch's copy of the stub, or of the repo's script, was never
+      # promoted.
+      - name: Only from the default branch
+        if: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+        run: |
+          echo "::error::Run this workflow from the default branch."
+          exit 1
+
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@e7f100cf4c008499ea8adda475de1042d6975c7b # v6.2.0
+        with:
+          role-to-assume: ${{ inputs.aws-role }}
+          aws-region: ${{ inputs.aws-region }}
+
+      - name: Is it approved?
+        id: approval
+        uses: TeamVortexSoftware/platform-actions/actions/check-ticket-approval@main
+        with:
+          ticket: ${{ inputs.ticket }}
+          emergency-reason: ${{ inputs.emergency-reason }}
+          infra-data-prod-org: ${{ inputs.infra-data-prod-org }}
+          linear-api-key: ${{ secrets.linear-api-key }}
+          github-token: ${{ secrets.bot-token }}
+          npm-token: ${{ secrets.npm-token }}
+
+      - name: Take the approved files
+        uses: TeamVortexSoftware/platform-actions/actions/artifact-files@main
+        with:
+          command: take
+          dir: ${{ runner.temp }}/artifact
+          folder: ${{ fromJSON(inputs.artifacts)[inputs.artifact].folder }}
+          approved-files: ${{ steps.approval.outputs.files }}
+          emergency-reason: ${{ inputs.emergency-reason }}
+          source-bucket: ${{ inputs.source-bucket }}
+
+      - name: Keep them for the next jobs
+        uses: actions/upload-artifact@v7
+        with:
+          name: approved-files
+          path: ${{ runner.temp }}/artifact
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+
+  script:
+    name: Run the repo's script
+    needs: approved
+    if: ${{ fromJSON(inputs.artifacts)[inputs.artifact].script }}
+    runs-on: ${{ fromJSON(inputs.artifacts)[inputs.artifact].runner || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Get the approved files
+        uses: actions/download-artifact@v8
+        with:
+          name: approved-files
+          path: ${{ runner.temp }}/artifact
+
+      - name: Run it
+        id: script
+        shell: bash
+        env:
+          SCRIPT: ${{ fromJSON(inputs.artifacts)[inputs.artifact].script }}
+          SCRIPT_ENV: ${{ secrets.script-env }}
+          ARTIFACT_FILES: ${{ runner.temp }}/artifact/files
+        run: |
+          set -euo pipefail
+          while IFS= read -r line; do
+            line="${line%$'\r'}"
+            [ -n "${line}" ] || continue
+            value="${line#*=}"
+            # GitHub masks the secret as a whole, not each value in it.
+            if [ -n "${value}" ]; then echo "::add-mask::${value}"; fi
+            export "${line%%=*}=${value}"
+          done <<<"${SCRIPT_ENV}"
+          unset SCRIPT_ENV
+          bash -c "${SCRIPT}"
+
+      - name: What did it change?
+        uses: TeamVortexSoftware/platform-actions/actions/artifact-files@main
+        with:
+          command: changed
+          dir: ${{ runner.temp }}/artifact
+          folder: ${{ fromJSON(inputs.artifacts)[inputs.artifact].folder }}
+
+      - name: Keep the files for the next job
+        uses: actions/upload-artifact@v7
+        with:
+          name: files-after-script
+          path: ${{ runner.temp }}/artifact
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+
+  ship:
+    name: Copy to the production download site
+    needs: [approved, script]
+    # `script` is skipped for an artifact without one; a failed one stops here.
+    if: ${{ !cancelled() && needs.approved.result == 'success' && (needs.script.result == 'success' || needs.script.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # the AWS sign-in
+    steps:
+      - name: Get the files
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.script.result == 'success' && 'files-after-script' || 'approved-files' }}
+          path: ${{ runner.temp }}/artifact
+
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@e7f100cf4c008499ea8adda475de1042d6975c7b # v6.2.0
+        with:
+          role-to-assume: ${{ inputs.aws-role }}
+          aws-region: ${{ inputs.aws-region }}
+
+      - name: Copy them, update feeds last
+        uses: TeamVortexSoftware/platform-actions/actions/artifact-files@main
+        with:
+          command: ship
+          dir: ${{ runner.temp }}/artifact
+          folder: ${{ fromJSON(inputs.artifacts)[inputs.artifact].folder }}
+          feeds: ${{ toJSON(fromJSON(inputs.artifacts)[inputs.artifact].feeds) }}
+          destination-bucket: ${{ inputs.destination-bucket }}
+
+      # Waits, so the check below is not answered from an old copy.
+      - name: Clear the CDN
+        id: cdn
+        env:
+          DISTRIBUTION: ${{ inputs.cloudfront-distribution-id }}
+          FOLDER: ${{ fromJSON(inputs.artifacts)[inputs.artifact].folder }}
+        run: |
+          set -euo pipefail
+          id="$(aws cloudfront create-invalidation --distribution-id "${DISTRIBUTION}" \
+            --paths "/${FOLDER}*" --query Invalidation.Id --output text)"
+          aws cloudfront wait invalidation-completed --distribution-id "${DISTRIBUTION}" --id "${id}"
+
+      - name: Check the production site
+        uses: TeamVortexSoftware/platform-actions/actions/artifact-files@main
+        with:
+          command: check
+          dir: ${{ runner.temp }}/artifact
+          folder: ${{ fromJSON(inputs.artifacts)[inputs.artifact].folder }}
+          site: ${{ inputs.site }}

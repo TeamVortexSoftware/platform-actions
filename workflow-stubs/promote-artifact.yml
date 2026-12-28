@@ -1,0 +1,172 @@
+# From the vortex 'promote-artifact' workflow template. Install as vtx-promote-artifact.yml.
+# See platform-actions/docs/workflows/promote-artifact.md
+#
+# MANAGED BY `vortex repo gha update`. Everything outside a `vtx:keep` block
+# is refreshed from this template on every update — which is how a change here
+# reaches every repo that installed it. Inside a block the VALUES are yours.
+#
+# Which SETTINGS EXIST is not: an update reconciles the `with:` map against what
+# the called workflow declares, adding any it is missing at that workflow's own
+# default and removing any the workflow no longer declares. A setting the callee
+# does not declare is a workflow-file error, not a preference — GitHub refuses
+# the whole file over it. Your chosen values are never rewritten.
+#
+# To stop the file being managed at all, rename it to drop the `vtx-` prefix;
+# you keep a working workflow that is then entirely your own.
+
+# vtx:requires none
+#
+# This workflow copies files that are already built, and runs nothing from the
+# repo's package.json. `none` is written out rather than left blank so a reader
+# can tell it was decided rather than forgotten.
+
+# ------------------------------------------------------------ vtx:keep name ---
+name: "[VTX] Promote Artifact"
+# ------------------------------------------------------------------ vtx:end ---
+
+# The title of an emergency run is what raises the alert.
+run-name: ${{ inputs.emergency-reason || format('Promote {0}, {1}', inputs.artifact, inputs.ticket) }}
+
+# The options of `artifact` are the names in the `artifacts` setting below.
+
+# -------------------------------------------------------- vtx:keep triggers ---
+on:
+    workflow_dispatch:
+        inputs:
+            artifact:
+                description: "Artifact"
+                type: choice
+                required: true
+                options:
+                    - Mac app
+            ticket:
+                description: "Ticket (approved, naming the artifact and version to ship)"
+                type: string
+                required: false
+                default: ""
+            emergency-reason:
+                description: "Emergency only, ships without approval: type EMERGENCY: and then why"
+                type: string
+                required: false
+                default: ""
+# ------------------------------------------------------------------ vtx:end ---
+
+jobs:
+    promote-artifact:
+        # Production org only — inert in the development mirror of this file.
+        if: ${{ vars.VTX_INFRA_ENV == 'production' }}
+        # `uses:` cannot take an expression, so this one org is a literal.
+        uses: TeamVortexSoftware/platform-actions/.github/workflows/promote-artifact.yml@main
+        permissions:
+            contents: read
+            id-token: write # the AWS sign-in
+
+        # =====================================================================
+        # SETTINGS — what each one does, and the value you get if you leave it
+        # out. This list is refreshed on every `vortex repo gha update`, so it
+        # always describes the workflow you are actually calling. Your chosen
+        # values live in the block below it and are never overwritten.
+        #
+        # The ones above the block are not per-repo: what to ship, and on whose
+        # approval, comes from the dispatch form.
+        #
+        #   artifact             REQUIRED
+        #       The artifact to ship: a name in `artifacts`.
+        #
+        #   ticket               REQUIRED, except in an emergency
+        #       The ticket whose Deploys line names the artifact and version. It
+        #       must be approved for the files on the development download site
+        #       now, by people other than whoever starts this run.
+        #
+        #   emergency-reason     default ""
+        #       Ships without an approval, for an emergency administrator only.
+        #       It starts with EMERGENCY: and becomes the run's title.
+        #
+        #   infra-data-prod-org  REQUIRED
+        #       The GitHub organization of infra-data-prod, which holds the
+        #       approver lists.
+        #
+        # WHAT THE REPO SHIPS.
+        #
+        #   artifacts            REQUIRED
+        #       A JSON object: each artifact's name, as the form lists it, and
+        #         folder   its folder on both download sites, ending with /
+        #         feeds    optional: its update feeds, copied after every other
+        #                  file and in this order. * matches anything
+        #         script   optional: a command run from the root of the repo
+        #                  between the check and the copy. It changes files in
+        #                  place, in the folder $ARTIFACT_FILES
+        #         runner   optional: the runner the script needs, default
+        #                  ubuntu-latest
+        #
+        # THE DOWNLOAD SITES.
+        #
+        #   aws-role             REQUIRED
+        #       ARN of the AWS role that reads the development download site and
+        #       writes the production one.
+        #
+        #   aws-region           REQUIRED
+        #       The AWS region of the two buckets.
+        #
+        #   source-bucket        REQUIRED
+        #       The development download site's bucket.
+        #
+        #   destination-bucket   REQUIRED
+        #       The production download site's bucket.
+        #
+        #   cloudfront-distribution-id  REQUIRED
+        #       The production download site's CloudFront distribution.
+        #
+        #   site                 REQUIRED
+        #       The production download site's address.
+        # =====================================================================
+
+        with:
+            # parameters before the vtx:keep block must not be changed
+            artifact: ${{ inputs.artifact }}
+            ticket: ${{ inputs.ticket }}
+            emergency-reason: ${{ inputs.emergency-reason }}
+            infra-data-prod-org: ${{ vars.VTX_INFRA_DATA_PROD_GH_ORG }}
+            # ---------------------------------------------- vtx:keep inputs ---
+            artifacts: |
+                {
+                  "Mac app": { "folder": "app/mac/", "feeds": ["latest.json"] }
+                }
+            aws-role: ${{ vars.ACTIONS_AWS_OIDC_ROLE__PROD }}
+            aws-region: us-east-2
+            source-bucket: ${{ vars.PROMOTE_SRC_BUCKET }}
+            destination-bucket: ${{ vars.ASSET_BUCKET_NAME_PROD }}
+            cloudfront-distribution-id: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID_PROD }}
+            site: https://downloads.example.com
+            # ------------------------------------------------------ vtx:end ---
+
+        # =====================================================================
+        # SECRETS
+        #
+        #   bot-token            REQUIRED
+        #       Bot PAT that reads infra-data-prod and this repo's Actions runs.
+        #
+        #   linear-api-key       REQUIRED
+        #       Linear key of the approval check, to read the ticket.
+        #
+        #   npm-token            optional
+        #       Read token for the organization's npm packages, to install the
+        #       vortex CLI. Needed unless the runner already has it.
+        #
+        #   script-env           optional
+        #       What an artifact's script needs in its environment, one
+        #       NAME=value per line, such as signing credentials.
+        # =====================================================================
+
+        # ------------------------------------------------- vtx:keep secrets ---
+        secrets:
+            bot-token: ${{ secrets.VTX_INFRA_PROD_BOT_PAT }}
+            linear-api-key: ${{ secrets.LINEAR_APPROVAL_CHECK_API_KEY }}
+            npm-token: ${{ secrets.NPM_READ_TOKEN }}
+        # ---------------------------------------------------------- vtx:end ---
+
+####   Your own jobs and edits go INSIDE the block below.  ####
+####   Anything outside it is replaced on the next update.  ####
+
+# ----------------------------------------------------------- vtx:keep extra ---
+# ------------------------------------------------------------------ vtx:end ---

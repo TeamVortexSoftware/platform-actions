@@ -19,6 +19,7 @@ it carries out, if any. The workflow stubs are:
 | [repo-verify](repo-verify.md) | verifying pull requests — lint, test, generate | none |
 | [promote-to-staging](promote-repo.md#to-staging) | promoting a commit to staging, in the development org | [Development promotion](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#development-promotion) |
 | [promote-repo](promote-repo.md) | promoting a repo to production across the two GitHub orgs | [Repo promotion](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#repo-promotion) |
+| [promote-artifact](promote-artifact.md) | copying a tested artifact to the production download site | [Artifact promotion](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#artifact-promotion) |
 | [repo-release](repo-release.md) | releasing an artifact, and updating a Homebrew formula | [Internal package publish](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#internal-package-publish) |
 | [job-renew-certs](job-renew-certs.md) | daily: requesting renewal of TLS certificates | [Automated deployment](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#automated-deployment), in production |
 | [job-build-images](job-build-images.md) | building the platform's machine images, in development | [Automated deployment](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#automated-deployment), in development |
