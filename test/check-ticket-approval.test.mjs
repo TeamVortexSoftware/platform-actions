@@ -55,7 +55,7 @@ ${ghFails ? 'exit 1' : `cat "${dir}/title"`}
       PATH: `${dir}:${process.env.PATH}`,
       GITHUB_OUTPUT: at('out'), GITHUB_STEP_SUMMARY: at('summary'),
       GITHUB_REPOSITORY: 'org/app', GITHUB_RUN_ID: '42',
-      TICKET: '', STARTED_BY: 'octocat', DATA: '/p', DEV_DATA: '', ENVIRONMENT: 'prod', REPO: '', SHA: '',
+      TICKET: '', STARTED_BY: 'octocat', DATA: '/p', DEV_DATA: '', ENVIRONMENT: 'prod', REPO: '', PACKAGE: '', SHA: '',
       EMERGENCY_REASON: '', ...env,
     },
   });
@@ -118,7 +118,7 @@ test('an empty or blank reason is the normal check, whatever the title', () => {
     });
     assert.equal(r.code, 0);
     assert.equal(r.calls[0], 'vortex tkt is-approved --data /p ops-1 --started-by octocat');
-    assert.equal(r.out, 'sha=abc\nfiles=');
+    assert.equal(r.out, 'sha=abc\nversion=\nfiles=');
   }
 });
 
@@ -136,7 +136,23 @@ test('an artifact gives out the files that were approved', () => {
     json: JSON.stringify({ deploys: { kind: 'artifact', ref: '1.2' }, files }, null, 2),
   });
   assert.equal(r.code, 0);
-  assert.equal(r.out, `sha=\nfiles=${JSON.stringify(files)}`);
+  assert.equal(r.out, `sha=\nversion=\nfiles=${JSON.stringify(files)}`);
+});
+
+const PACKAGE_TICKET = JSON.stringify({ deploys: { kind: 'package', name: '@x/y', version: '0.2.0', ref: 'abc' }, files: null });
+
+test('a package gives out its approved version and commit', () => {
+  const r = check({ env: { TICKET: 'ops-1', PACKAGE: '@x/y' }, json: PACKAGE_TICKET });
+  assert.equal(r.code, 0);
+  assert.equal(r.calls[0], 'vortex tkt is-approved --data /p ops-1 --package @x/y --started-by octocat');
+  assert.equal(r.out, 'sha=abc\nversion=0.2.0\nfiles=');
+});
+
+test("a workflow that asked for no package is refused a package's ticket", () => {
+  const r = check({ env: { TICKET: 'ops-1' }, json: PACKAGE_TICKET });
+  assert.equal(r.code, 1);
+  assert.match(r.log, /::error::This ticket approves publishing a package/);
+  assert.equal(r.out, '', 'nothing is given out');
 });
 
 test('an emergency does not need the development data', () => {
