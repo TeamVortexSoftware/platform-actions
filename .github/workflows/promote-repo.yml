@@ -48,18 +48,28 @@
 # lands later is shipped. A rollback is a revert merged to the source branch and
 # promoted the same way.
 #
-# TO STAGING, the commit's required workflows and approvals are checked first, by
-# `vortex tkt is-approved --for stg` through actions/check-ticket-approval. A
-# ticket may name the commit; it is needed only when the repo requires approvals
-# for staging. TO PRODUCTION, this workflow takes no ticket and checks no
-# approval yet.
+# THE CHECK comes first, by `vortex tkt is-approved` through
+# actions/check-ticket-approval: the commit's required workflows, and its
+# approvals for the environment. TO PRODUCTION a ticket is required, and the
+# commit promoted is the one the check gives back. TO STAGING a ticket may name
+# the commit; it is needed only when the repo requires approvals there.
+#
+# IN AN EMERGENCY, emergency-reason ships a commit to production without an
+# approval, for an emergency administrator only. The rules are the action's.
+#
+# ONE EXCEPTION, TO BE REMOVED (OPS-2068). A production stub installed before
+# this workflow took a ticket can pass only a commit, and the stub that replaces
+# it can reach production only by a promotion the old one starts. Such a stub is
+# recognized by not passing infra-data-prod-org, which every current stub does,
+# and is let through with a warning.
 #
 # A REPO WITHOUT STAGING promotes to production from its development branch, so
 # its source and target branches have different names. The development repo's own
 # copy of the target branch is tied to no environment there, and it moves to the
 # same commit in the same run, so both copies of the branch stay the same. When
 # the names are the same (a repo with staging: `main` to `main`), only the
-# production repo is written.
+# production repo is written, and only the source branch's tip can go: that is
+# the commit staging is running. An emergency may ship an earlier one.
 #
 # A CI-SKIP DIRECTIVE ON THE PROMOTED COMMIT REFUSES THE RUN. A skip directive is
 # a GitHub platform skip applied to the HEAD commit of a push, and the promoted
@@ -121,21 +131,31 @@ on:
         default: "main"
       sha:
         description: >-
-          The commit to promote. It must be on the source branch, and the target
-          branch must be able to fast-forward to it. Blank, with no ticket, means
-          the source branch's tip as it is when the run starts.
+          For `stg`, or for `prod` in an emergency: the commit to promote. It must
+          be on the source branch, and the target branch must be able to
+          fast-forward to it. Blank, with no ticket, means the source branch's tip
+          as it is when the run starts.
         type: string
         required: false
         default: ""
       ticket:
         description: >-
-          For `stg`, in place of `sha`: the ticket whose Deploys line names the
-          commit. Required when the repo requires approvals for staging.
+          The ticket whose Deploys line names the commit. Required for `prod`,
+          except in an emergency. For `stg` it takes the place of `sha`, and is
+          required when the repo requires approvals for staging.
+        type: string
+        required: false
+        default: ""
+      emergency-reason:
+        description: >-
+          For `prod`, in an emergency only: why this ships without an approval,
+          starting with `EMERGENCY:`. Only an emergency administrator may, and the
+          caller must show it as the run's title.
         type: string
         required: false
         default: ""
       infra-data-prod-org:
-        description: "For `stg`: the GitHub organization of infra-data-prod, which holds the approver lists."
+        description: "The GitHub organization of infra-data-prod, which holds the approver lists."
         type: string
         required: false
         default: ""
@@ -182,15 +202,15 @@ on:
       bot-token:
         description: >-
           Bot PAT with write on the branches the promotion moves. To `prod`, that
-          is both repositories; to `stg`, the development repository, plus read on
-          the infra-data repositories and on the repo's Actions runs. A
+          is both repositories; to `stg`, the development repository. Plus read on
+          the infra-data repositories and on both repositories' Actions runs. A
           GITHUB_TOKEN will not do — a push it makes does not trigger the deploys.
         required: true
       linear-api-key:
-        description: "For `stg`: Linear key of the approval check, to read a ticket."
+        description: "Linear key of the approval check, to read a ticket."
         required: false
       npm-token:
-        description: "For `stg`: read token for the organization's npm packages, to install the vortex CLI."
+        description: "Read token for the organization's npm packages, to install the vortex CLI."
         required: false
     outputs:
       promoted-sha:
@@ -257,6 +277,8 @@ jobs:
           PROD_REPO: ${{ inputs.prod-repo }}
           PROMOTE_SHA: ${{ inputs.sha }}
           TICKET: ${{ inputs.ticket }}
+          EMERGENCY_REASON: ${{ inputs.emergency-reason }}
+          INFRA_DATA_PROD_ORG: ${{ inputs.infra-data-prod-org }}
         run: |
           set -euo pipefail
 
@@ -265,15 +287,27 @@ jobs:
           [ -n "${BOT_TOKEN}" ] || fail "secrets.bot-token is unset — cannot promote"
           sha="$(printf '%s' "${PROMOTE_SHA:-}" | tr -d '[:space:]')"
           ticket="$(printf '%s' "${TICKET:-}" | tr -d '[:space:]')"
+          emergency="$(printf '%s' "${EMERGENCY_REASON:-}" | tr -d '[:space:]')"
+          check=true
 
           case "$ENVIRONMENT" in
             prod)
               if [ -z "$PROD_OWNER" ] || [ -z "$PROD_REPO" ]; then
                 fail "prod-owner and prod-repo are required to promote to prod."
               fi
-              [ -z "$ticket" ] || fail "a promotion to prod does not take a ticket yet: give the commit."
+              if [ -n "$emergency" ]; then
+                # Nothing on a ticket was approved, so the commit is the form's.
+                ticket=""
+              elif [ -z "$ticket" ]; then
+                [ -z "$INFRA_DATA_PROD_ORG" ] ||
+                  fail "a promotion to prod needs an approved ticket: name the commit on it with Prepare Production Release, have it approved, and give the ticket."
+                # A stub from before tickets (OPS-2068): see the header.
+                check=false
+                echo "::warning::This repo's promotion stub is from before production took a ticket, so no approval was checked. This promotion must carry the new stub."
+              fi
               ;;
             stg)
+              [ -z "$emergency" ] || fail "the emergency switch is for prod only."
               [ "$SOURCE_BRANCH" != "$TARGET_BRANCH" ] || fail "source-branch and target-branch are both ${SOURCE_BRANCH}: nothing to promote."
               ;;
             *) fail "environment must be stg or prod, not '${ENVIRONMENT}'." ;;
@@ -299,6 +333,8 @@ jobs:
           git fetch --no-tags origin \
             "+refs/heads/${SOURCE_BRANCH}:refs/remotes/origin/${SOURCE_BRANCH}"
 
+          echo "check=${check}" >>"$GITHUB_OUTPUT"
+
           # The ticket's Deploys line names the commit; the approval check below
           # reads it.
           if [ -n "$ticket" ]; then
@@ -317,15 +353,16 @@ jobs:
             fail "${sha} is not a commit on ${SOURCE_BRANCH}."
           echo "sha=${full}" >>"$GITHUB_OUTPUT"
 
-      - name: Check staging's required workflows and approvals
+      - name: Check the required workflows and approvals
         id: check
-        if: ${{ inputs.environment == 'stg' }}
+        if: ${{ steps.commit.outputs.check == 'true' }}
         uses: TeamVortexSoftware/platform-actions/actions/check-ticket-approval@main
         with:
-          environment: stg
+          environment: ${{ inputs.environment }}
           ticket: ${{ steps.commit.outputs.ticket }}
           repo: ${{ inputs.dev-repo }}
-          sha: ${{ steps.commit.outputs.sha }}
+          sha: ${{ inputs.environment == 'stg' && steps.commit.outputs.sha || '' }}
+          emergency-reason: ${{ inputs.emergency-reason }}
           infra-data-prod-org: ${{ inputs.infra-data-prod-org }}
           infra-data-dev-org: ${{ inputs.dev-owner }}
           linear-api-key: ${{ secrets.linear-api-key }}
@@ -336,6 +373,7 @@ jobs:
         id: promote
         env:
           WITH_LFS: ${{ inputs.lfs }}
+          EMERGENCY_REASON: ${{ inputs.emergency-reason }}
           PROMOTED: ${{ steps.check.outputs.sha || steps.commit.outputs.sha }}
         run: |
           set -euo pipefail
@@ -355,6 +393,12 @@ jobs:
 
           git merge-base --is-ancestor "$PROMOTED" "$source_ref" ||
             fail "${PROMOTED} is not on ${SOURCE_BRANCH}."
+          # A repo with staging ships what staging is running: its branch's tip.
+          if [ "$ENVIRONMENT" = "prod" ] && [ "$SOURCE_BRANCH" = "$TARGET_BRANCH" ] &&
+            [ -z "${EMERGENCY_REASON//[[:space:]]/}" ] &&
+            [ "$PROMOTED" != "$(git rev-parse "$source_ref")" ]; then
+            fail "staging is running $(git rev-parse "$source_ref"), not ${PROMOTED}. Name that commit on the ticket and have it approved."
+          fi
           # Judged against the environment's own branch: after a run that moved
           # the development repo's copy but failed to push production, a re-run
           # with the same commit goes on.

@@ -30,12 +30,25 @@
 name: "[VTX] Promote Repo (dev develop → dev main → prod main)"
 # ------------------------------------------------------------------ vtx:end ---
 
+# The title of an emergency run is what raises the alert.
+run-name: ${{ inputs.emergency-reason || format('Promote {0}', inputs.ticket) }}
+
 # -------------------------------------------------------- vtx:keep triggers ---
 on:
     workflow_dispatch:
         inputs:
-            sha:
-                description: "The commit to promote, on the source branch. Blank → the source branch's tip as it is when the run starts"
+            ticket:
+                description: "Ticket (approved, naming the commit to ship)"
+                type: string
+                required: false
+                default: ""
+            emergency-reason:
+                description: "Emergency only, ships without approval: type EMERGENCY: and then why"
+                type: string
+                required: false
+                default: ""
+            emergency-commit:
+                description: "Emergency only: the commit (blank: newest on the source branch)"
                 type: string
                 required: false
                 default: ""
@@ -55,7 +68,7 @@ jobs:
         # values live in the block below it and are never overwritten.
         #
         # The ones above the block are not per-repo: this stub promotes to
-        # production, and the commit to promote comes from the dispatch form.
+        # production, and what to promote comes from the dispatch form.
         #
         #   environment          "prod" here
         #       The deployment environment to promote to. The promote-to-staging
@@ -93,12 +106,23 @@ jobs:
         #
         # WHICH COMMIT.
         #
-        #   sha                  default ""
-        #       The commit to promote. It must be on the source branch, and
-        #       production's target branch must be able to fast-forward to it.
-        #       Blank means the source branch's tip as it is when the run starts.
+        #   ticket               REQUIRED, except in an emergency
+        #       The ticket whose Deploys line names the commit. It must be
+        #       approved for exactly that commit, by people other than whoever
+        #       starts this run. The commit must be on the source branch (its
+        #       tip, for a repo with staging), and production's target branch
+        #       must be able to fast-forward to it.
         #
-        # STAGING ONLY, so blank here: ticket, infra-data-prod-org.
+        #   emergency-reason     default ""
+        #       Ships without an approval, for an emergency administrator only.
+        #       It starts with EMERGENCY: and becomes the run's title.
+        #
+        #   sha                  default ""
+        #       The commit, in an emergency. Refused without a reason.
+        #
+        #   infra-data-prod-org  REQUIRED
+        #       The GitHub organization of infra-data-prod, which holds the
+        #       approver lists.
         #
         # THE REST.
         #
@@ -114,9 +138,10 @@ jobs:
         with:
             # parameters before the vtx:keep block must not be changed
             environment: prod
-            sha: ${{ inputs.sha }}
-            ticket: ""
-            infra-data-prod-org: ""
+            ticket: ${{ inputs.ticket }}
+            emergency-reason: ${{ inputs.emergency-reason }}
+            sha: ${{ inputs.emergency-commit }}
+            infra-data-prod-org: ${{ vars.VTX_INFRA_DATA_PROD_GH_ORG }}
             # ---------------------------------------------- vtx:keep inputs ---
             dev-owner: ${{ vars.VTX_INFRA_DEV_GH_ORG }}
             dev-repo: ${{ github.event.repository.name }}
@@ -131,14 +156,24 @@ jobs:
         # SECRETS
         #
         #   bot-token            REQUIRED
-        #       Bot PAT with read on the development repository and write on both
-        #       repositories' target branch. A GITHUB_TOKEN will not do — a push
-        #       it makes does not trigger the production deploys.
+        #       Bot PAT with write on both repositories' target branch, and read
+        #       on infra-data-prod and both repositories' Actions runs. A
+        #       GITHUB_TOKEN will not do — a push it makes does not trigger the
+        #       production deploys.
+        #
+        #   linear-api-key       REQUIRED
+        #       Linear key of the approval check, to read the ticket.
+        #
+        #   npm-token            optional
+        #       Read token for the organization's npm packages, to install the
+        #       vortex CLI. Needed unless the runner already has it.
         # =====================================================================
 
         # ------------------------------------------------- vtx:keep secrets ---
         secrets:
             bot-token: ${{ secrets.VTX_INFRA_PROD_BOT_PAT }}
+            linear-api-key: ${{ secrets.LINEAR_APPROVAL_CHECK_API_KEY }}
+            npm-token: ${{ secrets.NPM_READ_TOKEN }}
         # ---------------------------------------------------------- vtx:end ---
 
 ####   Your own jobs and edits go INSIDE the block below.  ####
