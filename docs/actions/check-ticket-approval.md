@@ -34,14 +34,18 @@ caller's own checkout is left exactly as it was.
 
 ```yaml
 - name: Check the ticket's approval
-  uses: TeamVortexSoftware/platform-actions/actions/check-ticket-approval@main
+  uses: TeamVortexSoftware/platform-actions/actions/check-ticket-approval@<full commit>
   with:
     ticket: ${{ inputs.ticket }}
     infra-data-prod-org: ${{ vars.VTX_INFRA_DATA_PROD_GH_ORG }}
     linear-api-key: ${{ secrets.LINEAR_APPROVAL_CHECK_API_KEY }}
     github-token: ${{ secrets.VTX_INFRA_PROD_BOT_PAT }}   # in TeamVortexSoftware: VTX_INFRA_DEV_BOT_PAT
     npm-token: ${{ secrets.NPM_READ_TOKEN }}
+    cli-version: "1.2.3"   # the vortex CLI that decides; empty is the newest
 ```
+
+In production, name platform-actions at a full commit and the CLI at a version
+([pinned stubs](../workflows/README.md#pinned-stubs)).
 
 Put it before the first step that ships, in the same job, so a failed check
 stops the job before anything leaves.

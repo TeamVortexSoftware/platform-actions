@@ -189,7 +189,7 @@ jobs:
         # Skipped without a token — the install cannot succeed, and a target that
         # then needs `vortex` fails on its own, saying so.
         if: ${{ steps.repo-cli.outputs.supplied == 'false' && env.NPM_TOKEN != '' }}
-        uses: TeamVortexSoftware/platform-actions/actions/setup-vortex-cli@main
+        uses: $/actions/setup-vortex-cli
         with:
           npm-token: ${{ secrets.npm-token }}
 

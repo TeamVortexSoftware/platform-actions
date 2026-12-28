@@ -50,6 +50,10 @@ inputs:
       fetched — which happens automatically for a repo that does not carry it.
     required: false
     default: ""
+  cli-version:
+    description: "The vortex CLI version to use, such as 1.2.3. Empty: the newest. Production names one."
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -117,9 +121,10 @@ runs:
       # here would fail every job in a repo that may not want the CLI at all. A
       # target that then needs `vortex` fails on its own, saying so.
       if: ${{ steps.repo-cli.outputs.supplied == 'false' && inputs.npm-token != '' }}
-      uses: TeamVortexSoftware/platform-actions/actions/setup-vortex-cli@main
+      uses: $/actions/setup-vortex-cli
       with:
         npm-token: ${{ inputs.npm-token }}
+        version: ${{ inputs.cli-version }}
 
     - name: Does the repo declare a terraform version?
       id: terraform

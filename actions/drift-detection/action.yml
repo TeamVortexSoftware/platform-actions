@@ -67,6 +67,10 @@ inputs:
   bot-token:
     description: "Bot PAT that can open a PR on the repo. A GITHUB_TOKEN will not do: a PR it opens does not start the apply workflow."
     required: true
+  cli-version:
+    description: "The vortex CLI version to use, such as 1.2.3. Empty: the newest. Production names one."
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -84,12 +88,13 @@ runs:
       with:
         NPM_TOKEN: ${{ inputs.npm-token }}
         SSH_PRIVATE_KEY: ${{ inputs.ssh-key }}
+        vortex_cli_version: ${{ inputs.cli-version }}
 
     # Signs in to every AWS account the repo's vortex.yml lists under
     # behavior.terraform.actions_aws_accounts, with each account's role from
     # its repo variable.
     - name: Sign in to AWS
-      uses: TeamVortexSoftware/platform-actions/actions/setup-aws-oidc-accounts@main
+      uses: $/actions/setup-aws-oidc-accounts
       with:
         oidc-role: platform
         internal-role: terraform

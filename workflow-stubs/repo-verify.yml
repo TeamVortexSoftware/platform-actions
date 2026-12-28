@@ -124,6 +124,10 @@ jobs:
         #       submodules, and submodules inside those. Use "false" for a faster
         #       checkout in a repo with no submodules; "true" gets the top level
         #       of submodules only.
+        #
+        #   cli-version          default ""
+        #       The vortex CLI version to use, such as "1.2.3". Empty is the
+        #       newest. In production, name one.
         # =====================================================================
 
         # -------------------------------------------------- vtx:keep inputs ---
@@ -134,6 +138,7 @@ jobs:
             skip-generate: false
             node-version: ""
             submodules: "recursive"
+            cli-version: ""
         # ---------------------------------------------------------- vtx:end ---
 
         # =====================================================================
