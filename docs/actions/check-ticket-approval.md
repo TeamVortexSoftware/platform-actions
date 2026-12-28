@@ -46,6 +46,17 @@ caller's own checkout is left exactly as it was.
 Put it before the first step that ships, in the same job, so a failed check
 stops the job before anything leaves.
 
+A workflow that publishes a package passes its name too:
+
+```yaml
+    package: ${{ inputs.package }}
+```
+
+The ticket must then name that package, and only an approval of that package at
+that version and commit counts. Publish exactly the `version` and `sha` it gives
+out. A ticket for a package is refused when `package` is empty, so a workflow
+that ships anything else can't run on one.
+
 ## In an emergency
 
 An administrator can ship without waiting for an approval. The workflow takes a
@@ -99,6 +110,7 @@ The descriptions are in [action.yml](../../actions/check-ticket-approval/action.
 | `ticket` | none: required, except for `stg` with `repo` and `sha` |
 | `environment` | `prod` |
 | `repo` | none: with a ticket, its Deploys line must name this repo |
+| `package` | none: when set, the ticket's Deploys line must name this package |
 | `sha` | none: for `stg`, in place of a ticket |
 | `started-by` | `github.triggering_actor` |
 | `infra-data-prod-org` | _required_: pass `vars.VTX_INFRA_DATA_PROD_GH_ORG` |
@@ -113,7 +125,8 @@ The descriptions are in [action.yml](../../actions/check-ticket-approval/action.
 | Output | |
 | --- | --- |
 | `sha` | the commit it checked, from the ticket or as given; empty for an artifact |
-| `files` | for an artifact, the files that were approved: a JSON array of `{"file", "sha256"}`, each file by its path under the artifact's folder. Ship exactly these, checking each one's SHA-256; empty for a repo |
+| `version` | for a package, the version that was approved; empty otherwise |
+| `files` | for an artifact, the files that were approved: a JSON array of `{"file", "sha256"}`, each file by its path under the artifact's folder. Ship exactly these, checking each one's SHA-256; empty for a repo or a package |
 
 ## What the job must have
 

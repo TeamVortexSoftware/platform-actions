@@ -49,6 +49,10 @@ inputs:
     description: "The repo being promoted. A ticket whose Deploys line names another one is refused. Required for stg without a ticket."
     required: false
     default: ""
+  package:
+    description: "The package being published, e.g. @scope/name. A ticket whose Deploys line names anything else is refused."
+    required: false
+    default: ""
   sha:
     description: "For stg, in place of a ticket: the full SHA of the commit being promoted."
     required: false
@@ -96,11 +100,14 @@ outputs:
   sha:
     description: "The SHA that was checked: the one on the ticket's Deploys line, or the one given. Empty for an artifact, and in an emergency."
     value: ${{ steps.approved.outputs.sha }}
+  version:
+    description: "For a package, the approved version, from the ticket's Deploys line. Empty otherwise, and in an emergency."
+    value: ${{ steps.approved.outputs.version }}
   files:
     description: >-
       For an artifact, the files that were approved, as a JSON array of
       {"file", "sha256"}, each file by its path under the artifact's folder.
-      Empty for a repo, and in an emergency.
+      Empty for a repo or a package, and in an emergency.
     value: ${{ steps.approved.outputs.files }}
 
 runs:
@@ -162,6 +169,7 @@ runs:
         DEV_DATA: ${{ steps.data.outputs.dev-dir }}
         ENVIRONMENT: ${{ inputs.environment }}
         REPO: ${{ inputs.repo }}
+        PACKAGE: ${{ inputs.package }}
         SHA: ${{ inputs.sha }}
         EMERGENCY_REASON: ${{ inputs.emergency-reason }}
       run: |
@@ -203,15 +211,25 @@ runs:
           args+=(--for "${ENVIRONMENT}" --dev-data "${DEV_DATA}")
         fi
         if [ -n "${REPO}" ]; then args+=(--repo "${REPO}"); fi
+        if [ -n "${PACKAGE}" ]; then args+=(--package "${PACKAGE}"); fi
         if [ -n "${SHA}" ]; then args+=(--sha "${SHA}"); fi
         if [ -n "${STARTED_BY}" ]; then args+=(--started-by "${STARTED_BY}"); fi
         # Once for the reader, once for the caller. Each is the whole check, so
         # the SHA and the files given out are ones that passed.
         vortex "${args[@]}"
         json="$(vortex "${args[@]}" -o json)"
-        sha="$(jq -r 'select(.deploys.kind == "repo") | .deploys.ref' <<<"${json}")"
+        # A caller that did not ask for a package must never ship on a
+        # package's approval.
+        kind="$(jq -r '.deploys.kind' <<<"${json}")"
+        if [ "${kind}" = "package" ] && [ -z "${PACKAGE}" ]; then
+          echo "::error::This ticket approves publishing a package, and this workflow does not publish one."
+          exit 1
+        fi
+        sha="$(jq -r 'select(.deploys.kind != "artifact") | .deploys.ref' <<<"${json}")"
+        version="$(jq -r '.deploys.version // empty' <<<"${json}")"
         files="$(jq -c '.files // empty' <<<"${json}")"
         {
           echo "sha=${sha}"
+          echo "version=${version}"
           echo "files=${files}"
         } >> "$GITHUB_OUTPUT"
