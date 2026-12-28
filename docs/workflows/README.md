@@ -17,7 +17,7 @@ it carries out, if any. The workflow stubs are:
 | Workflow stub | What it is for | SDLC workflow |
 | --- | --- | --- |
 | [repo-verify](repo-verify.md) | verifying pull requests — lint, test, generate | none |
-| [promote-to-staging](promote-repo.md#to-staging) | promoting a commit to staging, in the development org | [Staging promotion](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#staging-promotion) |
+| [promote-to-staging](promote-repo.md#to-staging) | promoting a commit to staging, in the development org | [Development promotion](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#development-promotion) |
 | [promote-repo](promote-repo.md) | promoting a repo to production across the two GitHub orgs | [Repo promotion](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#repo-promotion) |
 | [repo-release](repo-release.md) | releasing an artifact, and updating a Homebrew formula | [Internal package publish](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#internal-package-publish) |
 | [job-renew-certs](job-renew-certs.md) | daily: requesting renewal of TLS certificates | [Automated deployment](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#automated-deployment), in production |

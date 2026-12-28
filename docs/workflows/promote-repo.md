@@ -1,6 +1,6 @@
 # Promoting a repo
 
-**SDLC workflows:** [Staging promotion](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#staging-promotion)
+**SDLC workflows:** [Development promotion](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#development-promotion)
 and [Repo promotion](https://github.com/TeamVortexSoftware/platform-repos/blob/main/docs/sdlc/README.md#repo-promotion).
 
 A deployment environment runs what is on its branch. Promotion moves a commit
@@ -27,15 +27,14 @@ you dispatch  →  .github/workflows/vtx-promote-to-staging.yml  or  vtx-promote
               platform-actions/.github/workflows/promote-repo.yml   (all the logic)
                         ↓
               pick the commit, once
-              stg: check its required workflows and approvals
+              check its required workflows and approvals
               check it is on the source branch, and the target can fast-forward to it
               mirror LFS objects to the PRODUCTION org   (prod, lfs: true only)
               push the target branch in the environment's repo
 ```
 
 **Which commit.** It must be on the source branch, and the target branch must be
-able to fast-forward to it. It doesn't have to be the newest. Blank means the
-source branch's tip as it is when the run starts. A branch only ever moves
+able to fast-forward to it. A branch only ever moves
 forward, so a rollback is a revert, merged and promoted the same way. A commit
 whose message carries a CI-skip directive is refused, because GitHub would skip
 every deploy on the push.
@@ -62,16 +61,32 @@ be promoted with a ticket. The check is
 
 ### To production
 
-The stub takes one optional field, `sha`.
+The stub takes a **Ticket**. The commit is the one its Deploys line names. Before
+anything moves, [check-ticket-approval](../actions/check-ticket-approval.md)
+checks that enough people approved that commit for `prod`, none of them whoever
+started the run, and that the repo's required workflows passed for it. No ticket,
+no promotion.
+
+**In an emergency**, leave the ticket blank and give an **emergency reason** that
+starts with `EMERGENCY:`, and the commit (blank is the source branch's newest).
+Only an emergency administrator can
+([the rules](../actions/check-ticket-approval.md#in-an-emergency)).
 
 - **A repo with staging** sets `source-branch: main`, the branch staging runs.
-  Only production's `main` moves.
+  Only production's `main` moves. Staging can move on after the approval without
+  affecting it.
 - **A repo without staging** leaves `source-branch: develop`. Development's
   `main` runs nothing there, and moves to the same commit in the same run, so the
   two copies of `main` stay the same.
 
 Don't leave `source-branch: develop` in a repo that has staging: the production
 run would move staging's branch too, without its checks.
+
+A stub installed before production took a ticket has no field for one. It still
+promotes, with a warning and no approval check, so that a promotion can deliver
+its replacement. Install the current one:
+`vortex repo gha update` doesn't add the new fields, because the form is in a
+block that is yours.
 
 ## Installing it
 
@@ -86,7 +101,10 @@ Every value resolves from an organization-level Actions variable or from the
 event. The one to edit is `source-branch` in `promote-repo`, for a repo with
 staging.
 
-The staging stub also needs, in the development org:
+The production stub needs, in the production org, the secrets
+`VTX_INFRA_PROD_BOT_PAT`, `LINEAR_APPROVAL_CHECK_API_KEY` and `NPM_READ_TOKEN`.
+
+The staging stub needs, in the development org:
 
 - the secrets `VTX_INFRA_DEV_BOT_PAT` and `LINEAR_APPROVAL_CHECK_API_KEY`
   readable by the repo (each lists its repos in
@@ -110,9 +128,10 @@ everything inside is yours.
 | `prod-repo` | `""` | Name of the production repository. Required for `prod`; unused for `stg`. |
 | `source-branch` | `develop` | Branch of the development repository the commit is promoted from. To `prod`, a repo with a staging environment sets the branch staging runs. |
 | `target-branch` | `main` | Branch tied to the environment. Pushing it is what triggers the deploys. To `prod`, when it differs from the source branch, the development repository's branch of the same name moves with it. |
-| `sha` | `""` | The commit to promote. It must be on the source branch, and the target branch must be able to fast-forward to it. Blank, with no ticket, means the source branch's tip as it is when the run starts. |
-| `ticket` | `""` | For `stg`, in place of `sha`: the ticket whose Deploys line names the commit. Required when the repo requires approvals for staging. |
-| `infra-data-prod-org` | `""` | For `stg`: the GitHub organization of infra-data-prod, which holds the approver lists. |
+| `sha` | `""` | For `stg`, or for `prod` in an emergency: the commit to promote. It must be on the source branch, and the target branch must be able to fast-forward to it. Blank, with no ticket, means the source branch's tip as it is when the run starts. |
+| `ticket` | `""` | The ticket whose Deploys line names the commit. Required for `prod`, except in an emergency. For `stg` it takes the place of `sha`, and is required when the repo requires approvals for staging. |
+| `emergency-reason` | `""` | For `prod`, in an emergency only: why this ships without an approval, starting with `EMERGENCY:`. Only an emergency administrator may, and the caller must show it as the run's title. |
+| `infra-data-prod-org` | `""` | The GitHub organization of infra-data-prod, which holds the approver lists. |
 | `lfs` | `false` | For `prod`: mirror Git LFS objects to the production repository, before the target branch is pushed there. Leave false unless the repo actually stores binaries through LFS. |
 | `deployment-log-path` | `""` | Unused. Kept so a stub from before OPS-2007 can still call this workflow. |
 | `deployment-log-description` | `""` | Unused. Kept so a stub from before OPS-2007 can still call this workflow. |
@@ -126,9 +145,9 @@ everything inside is yours.
 <!-- vtxmd:workflow-inputs ../../.github/workflows/promote-repo.yml section=secrets -->
 | Secret | Required | Description |
 | --- | --- | --- |
-| `bot-token` | yes | Bot PAT with write on the branches the promotion moves. To `prod`, that is both repositories; to `stg`, the development repository, plus read on the infra-data repositories and on the repo's Actions runs. A GITHUB_TOKEN will not do — a push it makes does not trigger the deploys. |
-| `linear-api-key` | no | For `stg`: Linear key of the approval check, to read a ticket. |
-| `npm-token` | no | For `stg`: read token for the organization's npm packages, to install the vortex CLI. |
+| `bot-token` | yes | Bot PAT with write on the branches the promotion moves. To `prod`, that is both repositories; to `stg`, the development repository. Plus read on the infra-data repositories and on both repositories' Actions runs. A GITHUB_TOKEN will not do — a push it makes does not trigger the deploys. |
+| `linear-api-key` | no | Linear key of the approval check, to read a ticket. |
+| `npm-token` | no | Read token for the organization's npm packages, to install the vortex CLI. |
 <!-- vtxmd:end -->
 
 ## Outputs

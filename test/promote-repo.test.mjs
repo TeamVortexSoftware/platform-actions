@@ -110,6 +110,7 @@ function world() {
       PROD_OWNER: '', PROD_REPO: '',
       SOURCE_BRANCH: 'develop', TARGET_BRANCH: 'main',
       PROMOTE_SHA: '', TICKET: '', WITH_LFS: 'false', ENVIRONMENT: 'prod',
+      INFRA_DATA_PROD_ORG: '', EMERGENCY_REASON: '',
       GITHUB_STEP_SUMMARY: `${run}.summary`,
       ...inputs,
     };
@@ -138,6 +139,8 @@ function world() {
 
 const PROD = { PROD_OWNER: 'prod', PROD_REPO: 'app' };
 const STG = { ENVIRONMENT: 'stg' };
+// What a current production stub passes; PROD alone is one from before tickets.
+const GATED = { ...PROD, INFRA_DATA_PROD_ORG: 'prod' };
 
 // ── staging: one hop, inside the development repo ────────────────────────────
 
@@ -171,7 +174,7 @@ test('to stg: blank is the tip when the run starts, whatever lands during it', (
 test('to stg: a ticket is handed to the check, and the commit it answers is promoted', () => {
   const w = world();
   const r = w.promote({ ...STG, TICKET: 'OPS-1' }, { approved: w.first });
-  assert.deepEqual(r.picked.out, { ticket: 'OPS-1' });
+  assert.deepEqual(r.picked.out, { check: 'true', ticket: 'OPS-1' });
   assert.equal(r.code, 0, r.log);
   assert.equal(w.at('dev'), w.first);
 });
@@ -215,7 +218,11 @@ test('refused: inputs that name no commit, two of them, or no known environment'
     [{ ...STG, SOURCE_BRANCH: 'main' }, /nothing to promote/],
     [{ ENVIRONMENT: 'qa' }, /must be stg or prod/],
     [{ ENVIRONMENT: 'prod' }, /prod-owner and prod-repo are required/],
-    [{ ...PROD, TICKET: 'OPS-1' }, /does not take a ticket yet/],
+    [{ ...GATED }, /needs an approved ticket/],
+    [{ ...GATED, PROMOTE_SHA: w.tip }, /needs an approved ticket/],
+    [{ ...GATED, EMERGENCY_REASON: ' ' }, /needs an approved ticket/],
+    [{ ...GATED, PROMOTE_SHA: w.tip, TICKET: 'OPS-1' }, /not both/],
+    [{ ...STG, EMERGENCY_REASON: 'EMERGENCY: x' }, /for prod only/],
   ]) {
     const r = w.promote(inputs);
     assert.notEqual(r.code, 0);
@@ -234,9 +241,59 @@ test('to prod from main (a repo with staging): only production moves', () => {
     /is not on main/,
     'a commit staging never had cannot reach production',
   );
-  const r = w.promote({ ...PROD, SOURCE_BRANCH: 'main', PROMOTE_SHA: w.first });
+  const r = w.promote({ ...GATED, SOURCE_BRANCH: 'main', TICKET: 'OPS-1' }, { approved: w.merge });
+  assert.equal(r.code, 0, r.log);
+  assert.deepEqual([w.at('dev'), w.at('prod')], [w.merge, w.merge]);
+});
+
+test('to prod from main: an approved commit goes even after staging has moved on', () => {
+  const w = world();
+  assert.equal(w.promote({ ...STG, PROMOTE_SHA: w.merge }).code, 0);
+  const r = w.promote({ ...GATED, SOURCE_BRANCH: 'main', TICKET: 'OPS-1' }, { approved: w.first });
   assert.equal(r.code, 0, r.log);
   assert.deepEqual([w.at('dev'), w.at('prod')], [w.merge, w.first]);
+});
+
+test('to prod in an emergency: the commit must still be on the preceding branch, and only forward', () => {
+  const w = world();
+  assert.equal(w.promote({ ...STG, PROMOTE_SHA: w.merge }).code, 0);
+  const now = { ...GATED, SOURCE_BRANCH: 'main', EMERGENCY_REASON: 'EMERGENCY: down' };
+  assert.match(w.promote({ ...now, PROMOTE_SHA: w.tip }).log, /is not on main/);
+  assert.equal(w.promote({ ...now, PROMOTE_SHA: w.merge }).code, 0);
+  assert.match(w.promote({ ...now, PROMOTE_SHA: w.first }).log, /already has/);
+  assert.equal(w.at('prod'), w.merge);
+});
+
+test('to prod: a ticket goes to the check, and only the commit it answers is promoted', () => {
+  const w = world();
+  assert.notEqual(w.promote({ ...GATED, TICKET: 'OPS-1' }).code, 0, 'no answer, no promotion');
+  assert.equal(w.at('prod'), w.base);
+  const r = w.promote({ ...GATED, TICKET: 'OPS-1' }, { approved: w.first });
+  assert.deepEqual(r.picked.out, { check: 'true', ticket: 'OPS-1' });
+  assert.equal(r.code, 0, r.log);
+  assert.equal(w.at('prod'), w.first);
+});
+
+test('to prod in an emergency: still checked, and the commit is the form\'s, not a ticket\'s', () => {
+  const w = world();
+  const r = w.promote({ ...GATED, EMERGENCY_REASON: 'EMERGENCY: down', TICKET: 'OPS-1', PROMOTE_SHA: w.merge });
+  assert.deepEqual(r.picked.out, { check: 'true', sha: w.merge });
+  assert.equal(r.code, 0, r.log);
+  assert.equal(w.at('prod'), w.merge);
+});
+
+test('only a stub from before tickets skips the check, and says so (OPS-2068)', () => {
+  const w = world();
+  const old = w.promote({ ...PROD, PROMOTE_SHA: w.first });
+  assert.equal(old.picked.out.check, 'false');
+  assert.match(old.picked.log, /::warning::.*no approval was checked/);
+  assert.equal(old.code, 0, old.log);
+  assert.match(workflow, /if: \$\{\{ steps\.commit\.outputs\.check == 'true' \}\}/);
+  assert.match(
+    read('workflow-stubs/promote-repo.yml'),
+    /^ {12}infra-data-prod-org: \$\{\{ vars\.VTX_INFRA_DATA_PROD_GH_ORG \}\}$/m,
+    'a current stub is never taken for an old one',
+  );
 });
 
 test('to prod from develop (a repo without staging): both mains move, as before', () => {
@@ -322,6 +379,13 @@ test('the staging stub runs only in development, and its one field is a ticket o
   assert.deepEqual([...keysUnder(stub, 'inputs:')], ['ticket-or-commit']);
   assert.match(stub, /ticket: \$\{\{ contains\(inputs\.ticket-or-commit, '-'\)/);
   assert.match(stub, /sha: \$\{\{ !contains\(inputs\.ticket-or-commit, '-'\)/);
+});
+
+test('the production stub takes a ticket, and shows an emergency as the title', () => {
+  const stub = read('workflow-stubs/promote-repo.yml');
+  assert.deepEqual([...keysUnder(stub, 'inputs:')], ['ticket', 'emergency-reason', 'emergency-commit']);
+  assert.match(stub, /^run-name: \$\{\{ inputs\.emergency-reason \|\| /m);
+  assert.match(stub, /^ {12}sha: \$\{\{ inputs\.emergency-commit \}\}$/m);
 });
 
 // ── the check the staging run goes through ───────────────────────────────────
