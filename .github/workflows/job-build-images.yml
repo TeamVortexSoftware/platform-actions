@@ -68,12 +68,12 @@ jobs:
           node-version-file: ".nvmrc"
 
       - name: Setup vortex CLI
-        uses: TeamVortexSoftware/platform-actions/actions/setup-vortex-cli@main
+        uses: $/actions/setup-vortex-cli
         with:
           npm-token: ${{ secrets.npm-token }}
 
       - name: Sign in to AWS
-        uses: TeamVortexSoftware/platform-actions/actions/setup-aws-oidc-accounts@main
+        uses: $/actions/setup-aws-oidc-accounts
         with:
           oidc-role: ${{ inputs.oidc-role }}
           include-aws-accounts: ${{ inputs.aws-accounts }}

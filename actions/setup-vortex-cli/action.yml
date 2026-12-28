@@ -13,17 +13,18 @@
 # depended on the dependency being there would silently do different things in
 # different repos.
 #
-# NO VERSION PIN, deliberately. A runner starts clean every time, so latest is
-# both the simplest thing to install and the most current — and it means the
-# CLI's own staleness gate never has cause to fire in CI. Pinning would create a
-# version to remember to bump, whose staleness would then surface as a CI
-# failure nobody was expecting.
+# THE NEWEST VERSION, unless the caller names one. A runner starts clean every
+# time, so the newest is the simplest thing to install, and the CLI's own
+# staleness gate never has cause to fire in CI. Production names one, because the
+# CLI decides there whether a deployment is approved: a new release reaches it
+# only when the version in its own repo is moved. The shared workflows and
+# actions pass it through as `cli-version`.
 #
 # npm rather than Homebrew: brew on a runner is slow, and the npm registry token
 # is a credential the platform's CI already has.
 
 name: Setup vortex CLI
-description: Ensure the vortex CLI is on PATH, installing the latest globally if it is absent.
+description: Ensure the vortex CLI is on PATH, installing it globally if it is absent or not the version asked for.
 
 inputs:
   npm-token:
@@ -35,6 +36,10 @@ inputs:
     description: "npm package providing the CLI."
     required: false
     default: "@teamvortexsoftware/config-utility"
+  version:
+    description: "The exact version to use, such as 1.2.3. Empty: the one already on PATH, or the newest."
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -44,20 +49,31 @@ runs:
       env:
         NPM_TOKEN: ${{ inputs.npm-token }}
         PACKAGE: ${{ inputs.package }}
+        VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
+
+        # An exact version only: a tag or a range could install something else
+        # tomorrow.
+        if [ -n "${VERSION}" ] && ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' <<<"${VERSION}"; then
+          echo "::error::version must be exact, such as 1.2.3, not '${VERSION}'." >&2
+          exit 1
+        fi
+        # The last line, because a wrapper may name itself first.
+        installed() { vortex --version --no-check 2>/dev/null | tail -n 1; }
 
         # Check first. A job that already installed it, or a runner image that
         # ships it, needs nothing — and reinstalling would be the slow path on
         # every single run.
-        if command -v vortex >/dev/null 2>&1; then
+        if command -v vortex >/dev/null 2>&1 &&
+          { [ -z "${VERSION}" ] || [ "$(installed || true)" = "${VERSION}" ]; }; then
           echo "vortex already on PATH: $(command -v vortex)"
           vortex --version --no-check || true
           exit 0
         fi
 
         if [ -z "${NPM_TOKEN}" ]; then
-          echo "::error::vortex is not on PATH and no npm-token was given, so it cannot be installed. Pass the npm-token secret." >&2
+          echo "::error::vortex${VERSION:+ ${VERSION}} is not on PATH and no npm-token was given, so it cannot be installed. Pass the npm-token secret." >&2
           exit 1
         fi
 
@@ -83,7 +99,7 @@ runs:
         # job with it.
         attempt=1
         max_attempts=3
-        until npm install -g --ignore-scripts "${PACKAGE}@latest"; do
+        until npm install -g --ignore-scripts "${PACKAGE}@${VERSION:-latest}"; do
           if [ "${attempt}" -ge "${max_attempts}" ]; then
             echo "::error::npm install of ${PACKAGE} failed ${max_attempts} times." >&2
             exit 1
@@ -103,3 +119,7 @@ runs:
         fi
         echo "installed: $(command -v vortex)"
         vortex --version --no-check
+        if [ -n "${VERSION}" ] && [ "$(installed)" != "${VERSION}" ]; then
+          echo "::error::vortex on PATH is $(installed), not ${VERSION}." >&2
+          exit 1
+        fi

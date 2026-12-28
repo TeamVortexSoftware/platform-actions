@@ -36,6 +36,10 @@ inputs:
     description: The branch the PR merges into.
     required: false
     default: main
+  cli-version:
+    description: "The vortex CLI version to use, such as 1.2.3. Empty: the newest. Production names one."
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -45,6 +49,7 @@ runs:
       with:
         NPM_TOKEN: ${{ inputs.npm-token }}
         SSH_PRIVATE_KEY: ${{ inputs.ssh-key }}
+        vortex_cli_version: ${{ inputs.cli-version }}
 
     # Before the sign-in and before the PR's branch is checked out: the approver
     # list is the default branch's.
@@ -62,7 +67,7 @@ runs:
       run: '"$ACTION_DIR/check-pr.sh"'
 
     - name: Setup AWS profiles
-      uses: TeamVortexSoftware/platform-actions/actions/setup-aws-oidc-accounts@main
+      uses: $/actions/setup-aws-oidc-accounts
       with:
         oidc-role: platform
         internal-role: terraform

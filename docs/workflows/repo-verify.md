@@ -185,11 +185,11 @@ One caveat: the install is skipped when no `npm-token` is available, because it
 could not succeed. A target that then needs `vortex` fails on its own and says
 so.
 
-There is **no version pin**. A runner starts clean every time, so latest is both
-the simplest thing to install and the most current — which also means the CLI's
-own staleness gate never has cause to fire in CI. A pin would be one more number
-to remember to bump, and its staleness would surface as a CI failure nobody was
-expecting.
+It installs the **newest** version, unless `cli-version` names one. A runner starts
+clean every time, so the newest is the simplest thing to install, and the CLI's
+own staleness gate never has cause to fire in CI. A repo in the production
+organization names one, so a new CLI release reaches it only when that repo is
+changed ([pinned stubs](README.md#pinned-stubs)).
 
 It checks before installing, so a job that already has the CLI pays nothing. It
 needs the `npm-token` secret, and fails with a clear message rather than a later

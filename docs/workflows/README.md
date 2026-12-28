@@ -43,6 +43,7 @@ page does not change except for the table above. `promote-to-staging` shares
 * [Installing a stub](#installing-a-stub)
 * [What is yours, and what is not](#what-is-yours-and-what-is-not)
 * [Staying current](#staying-current)
+* [Pinned stubs](#pinned-stubs)
 * [Inputs and secrets](#inputs-and-secrets)
 * [Where things live](#where-things-live)
 <!-- vtxmd:end -->
@@ -211,8 +212,38 @@ release sits in the path. There is no cached or bundled fallback: if this repo
 cannot be reached, the command fails rather than writing a stale copy.
 
 The reusable workflow is tracked the same way — a stub's `uses:` ends in `@main`
-deliberately, so consumers follow the workflow as it moves. Pin to a tag only if
-a repo needs to lag behind on purpose.
+deliberately, so consumers follow the workflow as it moves. The exception is
+production, below.
+
+## Pinned stubs
+
+Production runs shared code only at a full commit, so a change here reaches it
+only when the repo that holds the pin is changed. A stub that runs in the
+production organization is installed at one:
+
+```bash
+vortex repo gha install <name> --pin <full commit of platform-actions>
+```
+
+The stub is the one published at that commit, and every `uses:` of
+platform-actions in it names that commit. Everything the workflow calls in this
+repo runs at that same commit: a sibling is always named `$/actions/<name>`,
+[this repository at the running commit](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsuses),
+never `@main`. That needs a runner of version 2.336.0 or newer.
+
+**A plain `update` never moves a pin.** It refreshes a pinned stub from the commit
+it already names. A pin is moved by hand, in a pull request to the repo that holds
+it, and gets that repo's approval:
+
+```bash
+vortex repo gha update --pin <full commit>   # every stub the repo has
+```
+
+A `uses:` inside a `vtx:keep` block is yours, and `update` doesn't move it.
+
+**The CLI is pinned too.** `cli-version` names the exact `vortex` version a
+workflow installs; empty is the newest. Set it in a stub that runs in production,
+and move it the same way.
 
 ## Inputs and secrets
 

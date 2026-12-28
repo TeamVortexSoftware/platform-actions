@@ -28,6 +28,7 @@ you dispatch  →  .github/workflows/vtx-promote-to-staging.yml  or  vtx-promote
                         ↓
               pick the commit, once
               check its required workflows and approvals
+              check that only authorized workflows would run in production   (prod only)
               check it is on the source branch, and the target can fast-forward to it
               mirror LFS objects to the PRODUCTION org   (prod, lfs: true only)
               push the target branch in the environment's repo
@@ -67,10 +68,24 @@ checks that enough people approved that commit for `prod`, none of them whoever
 started the run, and that the repo's required workflows passed for it. No ticket,
 no promotion.
 
+**Only authorized workflows run in production.** Every workflow file of the repo
+goes to production with the commit. The run reads the ones in that commit
+([`vortex repo gha lint`](https://github.com/TeamVortexSoftware/config-utility/blob/main/docs/cli-usage/repo.md#vortex-repo-gha-lint))
+and stops if a job would run there in a workflow that isn't on the repo's
+`production_authorized_workflows` in `infra-data-prod`. To let it through, switch
+each job off in production, or have the workflow authorized:
+
+```yaml
+if: ${{ vars.VTX_INFRA_ENV != 'production' }}
+```
+
+A repo with no such list yet isn't stopped: the run only lists the jobs.
+
 **In an emergency**, leave the ticket blank and give an **emergency reason** that
 starts with `EMERGENCY:`, and the commit (blank is the source branch's newest).
 Only an emergency administrator can
-([the rules](../actions/check-ticket-approval.md#in-an-emergency)).
+([the rules](../actions/check-ticket-approval.md#in-an-emergency)). A workflow
+that isn't authorized is then reported, and doesn't stop the run.
 
 - **A repo with staging** sets `source-branch: main`, the branch staging runs.
   Only production's `main` moves. Staging can move on after the approval without
@@ -133,6 +148,7 @@ everything inside is yours.
 | `emergency-reason` | `""` | For `prod`, in an emergency only: why this ships without an approval, starting with `EMERGENCY:`. Only an emergency administrator may, and the caller must show it as the run's title. |
 | `infra-data-prod-org` | `""` | The GitHub organization of infra-data-prod, which holds the approver lists. |
 | `lfs` | `false` | For `prod`: mirror Git LFS objects to the production repository, before the target branch is pushed there. Leave false unless the repo actually stores binaries through LFS. |
+| `cli-version` | `""` | The vortex CLI version to use, such as 1.2.3. Empty: the newest. Production names one. |
 | `deployment-log-path` | `""` | Unused. Kept so a stub from before OPS-2007 can still call this workflow. |
 | `deployment-log-description` | `""` | Unused. Kept so a stub from before OPS-2007 can still call this workflow. |
 | `commit-author` | `""` | Unused. Kept so a stub from before OPS-2007 can still call this workflow. |

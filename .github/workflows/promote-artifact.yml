@@ -79,6 +79,11 @@ on:
         description: "The production download site's address, such as `https://downloads.example.com`."
         type: string
         required: true
+      cli-version:
+        description: "The vortex CLI version to use, such as 1.2.3. Empty: the newest. Production names one."
+        type: string
+        required: false
+        default: ""
     secrets:
       bot-token:
         description: "Bot PAT that reads infra-data-prod and the calling repository's Actions runs."
@@ -121,7 +126,7 @@ jobs:
 
       - name: Is it approved?
         id: approval
-        uses: TeamVortexSoftware/platform-actions/actions/check-ticket-approval@main
+        uses: $/actions/check-ticket-approval
         with:
           ticket: ${{ inputs.ticket }}
           emergency-reason: ${{ inputs.emergency-reason }}
@@ -129,9 +134,10 @@ jobs:
           linear-api-key: ${{ secrets.linear-api-key }}
           github-token: ${{ secrets.bot-token }}
           npm-token: ${{ secrets.npm-token }}
+          cli-version: ${{ inputs.cli-version }}
 
       - name: Take the approved files
-        uses: TeamVortexSoftware/platform-actions/actions/artifact-files@main
+        uses: $/actions/artifact-files
         with:
           command: take
           dir: ${{ runner.temp }}/artifact
@@ -188,7 +194,7 @@ jobs:
           bash -c "${SCRIPT}"
 
       - name: What did it change?
-        uses: TeamVortexSoftware/platform-actions/actions/artifact-files@main
+        uses: $/actions/artifact-files
         with:
           command: changed
           dir: ${{ runner.temp }}/artifact
@@ -227,7 +233,7 @@ jobs:
           aws-region: ${{ inputs.aws-region }}
 
       - name: Copy them, update feeds last
-        uses: TeamVortexSoftware/platform-actions/actions/artifact-files@main
+        uses: $/actions/artifact-files
         with:
           command: ship
           dir: ${{ runner.temp }}/artifact
@@ -248,7 +254,7 @@ jobs:
           aws cloudfront wait invalidation-completed --distribution-id "${DISTRIBUTION}" --id "${id}"
 
       - name: Check the production site
-        uses: TeamVortexSoftware/platform-actions/actions/artifact-files@main
+        uses: $/actions/artifact-files
         with:
           command: check
           dir: ${{ runner.temp }}/artifact

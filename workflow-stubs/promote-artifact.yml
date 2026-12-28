@@ -119,6 +119,10 @@ jobs:
         #
         #   site                 REQUIRED
         #       The production download site's address.
+        #
+        #   cli-version          default ""
+        #       The vortex CLI version to use, such as "1.2.3". Empty is the
+        #       newest. In production, name one.
         # =====================================================================
 
         with:
@@ -138,6 +142,7 @@ jobs:
             destination-bucket: ${{ vars.ASSET_BUCKET_NAME_PROD }}
             cloudfront-distribution-id: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID_PROD }}
             site: https://downloads.example.com
+            cli-version: ""
             # ------------------------------------------------------ vtx:end ---
 
         # =====================================================================

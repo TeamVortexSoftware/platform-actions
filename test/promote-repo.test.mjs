@@ -329,6 +329,63 @@ test('LFS objects reach production before the branch does, and staging needs non
   assert.equal(w.at('prod'), w.tip);
 });
 
+// ── only authorized workflows run in production ──────────────────────────────
+
+test('the workflows of the commit being promoted are checked, and a refusal stops all but an emergency', () => {
+  const w = world();
+  const run = (cwd, ...args) => w.git(cwd, ...args);
+  mkdirSync(join(w.src, '.github/workflows'), { recursive: true });
+  writeFileSync(join(w.src, '.github/workflows/deploy.yml'), 'jobs: {}\n');
+  // Leaving files out of an archive must not hide them from the check.
+  writeFileSync(join(w.src, '.gitattributes'), '.github export-ignore\n');
+  run(w.src, 'add', '.');
+  const added = w.commit('add a workflow');
+  run(w.src, 'rm', '-q', '-r', '.github');
+  w.commit('and take it away again');
+
+  const bin = mkdtempSync(join(tmpdir(), 'lint-'));
+  writeFileSync(
+    join(bin, 'vortex'),
+    `#!/usr/bin/env bash
+echo "$* | $(ls -A .github/workflows 2>/dev/null)" >> "${bin}/calls"
+[ ! -f "${bin}/refuse" ] || exit 1
+`,
+  );
+  chmodSync(join(bin, 'vortex'), 0o755);
+  const check = (env) => {
+    writeFileSync(join(bin, 'calls'), '');
+    const r = spawnSync('bash', ['-c', stepScript(workflow, 'workflows')], {
+      cwd: w.src, encoding: 'utf8',
+      env: {
+        ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: bin, DATA: '/p', REPO: 'app',
+        SOURCE_BRANCH: 'develop', EMERGENCY_REASON: '', PROMOTED: added, ...env,
+      },
+    });
+    return { code: r.status, log: r.stdout + r.stderr, calls: readFileSync(join(bin, 'calls'), 'utf8').trim() };
+  };
+  const call = 'repo gha lint --data /p --repo app |';
+  assert.deepEqual([check({}).code, check({}).calls], [0, `${call} deploy.yml`]);
+  assert.deepEqual([check({ PROMOTED: w.tip }).code, check({ PROMOTED: w.tip }).calls], [0, call]);
+  assert.equal(run(w.src, 'status', '--porcelain'), '', 'the checkout is left as it was');
+  for (const none of ['', 'f'.repeat(40)]) assert.match(check({ PROMOTED: none }).log, /is not on develop/);
+
+  writeFileSync(join(bin, 'refuse'), '');
+  assert.equal(check({}).code, 1);
+  assert.equal(check({ EMERGENCY_REASON: ' ' }).code, 1, 'a blank reason is no reason');
+  const now = check({ EMERGENCY_REASON: 'EMERGENCY: down' });
+  assert.equal(now.code, 0);
+  assert.match(now.log, /::warning::.*goes on/);
+});
+
+test('that check comes after the approval and before anything moves, for production only', () => {
+  const at = (id) => workflow.indexOf(`        id: ${id}\n`);
+  assert.ok(at('check') < at('workflows') && at('workflows') < at('promote'));
+  assert.match(
+    workflow.slice(at('workflows')),
+    /^ {8}id: workflows\n {8}if: \$\{\{ inputs\.environment == 'prod' && steps\.commit\.outputs\.check == 'true' \}\}/,
+  );
+});
+
 // ── the callers ──────────────────────────────────────────────────────────────
 
 // Declared only so a production stub from before OPS-2007 can still call the

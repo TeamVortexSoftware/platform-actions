@@ -54,6 +54,12 @@
 # commit promoted is the one the check gives back. TO STAGING a ticket may name
 # the commit; it is needed only when the repo requires approvals there.
 #
+# ONLY AUTHORIZED WORKFLOWS RUN IN PRODUCTION. Every workflow file of the repo
+# reaches production with the commit, so `vortex repo gha lint` reads the ones in
+# the commit being promoted and the promotion stops on a job that would run there
+# in a workflow the repo's production_authorized_workflows does not list. A repo
+# with no such list yet is not stopped, and neither is an emergency.
+#
 # IN AN EMERGENCY, emergency-reason ships a commit to production without an
 # approval, for an emergency administrator only. The rules are the action's.
 #
@@ -166,6 +172,11 @@ on:
         type: boolean
         required: false
         default: false
+      cli-version:
+        description: "The vortex CLI version to use, such as 1.2.3. Empty: the newest. Production names one."
+        type: string
+        required: false
+        default: ""
       # Accepted and ignored, for one more promotion of a repo whose production
       # stub predates OPS-2007 (OPS-2065). A dispatch runs the stub on the
       # production repo's default branch, and GitHub refuses a call that passes
@@ -355,7 +366,7 @@ jobs:
       - name: Check the required workflows and approvals
         id: check
         if: ${{ steps.commit.outputs.check == 'true' }}
-        uses: TeamVortexSoftware/platform-actions/actions/check-ticket-approval@main
+        uses: $/actions/check-ticket-approval
         with:
           environment: ${{ inputs.environment }}
           ticket: ${{ steps.commit.outputs.ticket }}
@@ -367,6 +378,40 @@ jobs:
           linear-api-key: ${{ secrets.linear-api-key }}
           github-token: ${{ secrets.bot-token }}
           npm-token: ${{ secrets.npm-token }}
+          cli-version: ${{ inputs.cli-version }}
+
+      - name: Only authorized workflows run in production
+        id: workflows
+        if: ${{ inputs.environment == 'prod' && steps.commit.outputs.check == 'true' }}
+        env:
+          REPO: ${{ inputs.dev-repo }}
+          DATA: ${{ steps.check.outputs.data-dir }}
+          EMERGENCY_REASON: ${{ inputs.emergency-reason }}
+          PROMOTED: ${{ steps.check.outputs.sha || steps.commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+
+          fail() { echo "::error::$1"; exit 1; }
+
+          git cat-file -e "${PROMOTED}^{commit}" 2>/dev/null ||
+            fail "${PROMOTED:-No commit} is not on ${SOURCE_BRANCH}."
+
+          # The commit's own workflow files, in a directory of their own. Not
+          # `git archive`, which leaves out what .gitattributes tells it to.
+          files="$(mktemp -d "${RUNNER_TEMP}/workflows.XXXXXX")"
+          if git cat-file -e "${PROMOTED}:.github/workflows" 2>/dev/null; then
+            GIT_INDEX_FILE="${files}.index" git --work-tree="$files" \
+              checkout -q "$PROMOTED" -- .github/workflows
+          fi
+
+          if (cd "$files" && vortex repo gha lint --data "$DATA" --repo "$REPO"); then
+            exit 0
+          fi
+          if [ -n "${EMERGENCY_REASON//[[:space:]]/}" ]; then
+            echo "::warning::The check of which workflows run in production did not pass. This is an emergency, so the promotion goes on."
+            exit 0
+          fi
+          fail "This commit would bring production a workflow that is not authorized to run there, or that could not be checked. See the list above."
 
       - name: Promote
         id: promote
