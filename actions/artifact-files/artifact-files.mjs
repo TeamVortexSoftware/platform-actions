@@ -57,6 +57,22 @@ const listPath = () => join(required('dir'), 'files.json');
 const readList = () => JSON.parse(readFileSync(listPath(), 'utf8'));
 const writeList = (files) => writeFileSync(listPath(), `${JSON.stringify(files, null, 2)}\n`);
 
+/** The folder now: a Map of file to ETag, which S3 changes with the content. */
+function listFolder(bucket, folder) {
+  const { Contents: contents = [] } = aws(
+    's3api', 'list-objects-v2', '--bucket', bucket, '--prefix', folder,
+  );
+  const files = new Map();
+  for (const { Key: key, ETag: etag } of contents) {
+    const file = key.slice(folder.length);
+    if (file === '' || file.endsWith('/')) continue;
+    if (!isSafe(file)) throw new Error(`unusable file name: ${JSON.stringify(file)}`);
+    if (!etag) throw new Error(`S3 gave no ETag for ${file}`);
+    files.set(file, etag);
+  }
+  return files;
+}
+
 /** The files the check approved, as a Map of file to SHA-256; null in an emergency. */
 function approvedFiles() {
   if (input('emergency-reason')) return null;
@@ -71,26 +87,21 @@ function take() {
   const folder = required('folder');
   const bucket = required('source-bucket');
   const approved = approvedFiles();
-  const { Contents: contents = [] } = aws(
-    's3api', 'list-objects-v2', '--bucket', bucket, '--prefix', folder,
-  );
-  const names = contents
-    .map(({ Key: key }) => key.slice(folder.length))
-    .filter((file) => file !== '' && !file.endsWith('/'));
+  const listed = listFolder(bucket, folder);
+  const names = [...listed.keys()];
   if (names.length === 0) throw new Error(`${folder} has no files on the development download site`);
-  for (const file of names) {
-    if (!isSafe(file)) throw new Error(`unusable file name: ${JSON.stringify(file)}`);
-  }
   if (approved) {
     sameNames(
       [...approved.keys()], names,
       `${folder} does not hold the approved files. The ticket is for another artifact, or the folder changed`,
     );
   }
-  const files = names.map((file) => {
+  const files = [...listed].map(([file, etag]) => {
     mkdirSync(dirname(pathOf(file)), { recursive: true });
+    // --if-match: S3 refuses a file that was replaced after the listing.
     const object = aws(
-      's3api', 'get-object', '--bucket', bucket, '--key', `${folder}${file}`, pathOf(file),
+      's3api', 'get-object', '--bucket', bucket, '--if-match', etag,
+      '--key', `${folder}${file}`, pathOf(file),
     );
     const sum = sha256(readFileSync(pathOf(file)));
     if (approved && approved.get(file) !== sum) {
@@ -99,7 +110,7 @@ function take() {
     const headers = Object.entries(HEADERS)
       .filter(([, name]) => object[name])
       .flatMap(([option, name]) => [option, object[name]]);
-    return { file, sha256: sum, headers, metadata: object.Metadata ?? {} };
+    return { file, sha256: sum, taken: sum, etag, headers, metadata: object.Metadata ?? {} };
   });
   writeList(files);
   console.log(approved ? 'The approved files:' : 'EMERGENCY, nothing was approved. The files there now:');
@@ -135,6 +146,17 @@ function feedsLast(files, feeds) {
   return files.toSorted((a, b) => (rank.get(a.file) ?? -1) - (rank.get(b.file) ?? -1));
 }
 
+/** Refuse if the development folder is not as `take` found it. */
+function sameFolder(files, bucket, folder) {
+  const now = listFolder(bucket, folder);
+  const what = `${folder} changed on the development download site during this run, so this attempt copied nothing`;
+  sameNames(files.map(({ file }) => file), [...now.keys()], what);
+  const replaced = files.filter(({ file, etag }) => now.get(file) !== etag);
+  if (replaced.length > 0) {
+    throw new Error(`${what}: ${replaced.map(({ file }) => `${file} was replaced`).join('; ')}`);
+  }
+}
+
 function ship() {
   const folder = required('folder');
   const bucket = required('destination-bucket');
@@ -142,6 +164,15 @@ function ship() {
   for (const { file, sha256: sum } of files) {
     if (sha256(readFileSync(pathOf(file))) !== sum) throw new Error(`${file} is not the file that was checked`);
   }
+  // The approval as it is now, against the files as they were before the script.
+  const approved = approvedFiles();
+  if (approved) {
+    sameNames([...approved.keys()], files.map(({ file }) => file), 'the ticket is no longer approved for these files');
+    for (const { file, taken } of files) {
+      if (approved.get(file) !== taken) throw new Error(`the ticket is no longer approved for this ${file}`);
+    }
+  }
+  sameFolder(files, required('source-bucket'), folder);
   for (const { file, headers, metadata } of files) {
     aws(
       's3api', 'put-object', '--bucket', bucket, '--key', `${folder}${file}`, '--body', pathOf(file),

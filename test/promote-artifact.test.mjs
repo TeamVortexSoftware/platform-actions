@@ -21,15 +21,27 @@ const sha256 = (body) => createHash('sha256').update(body).digest('hex');
 
 const FAKE_AWS = `#!/usr/bin/env node
 const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
+const { createHash } = require('node:crypto');
 const args = process.argv.slice(2);
 const state = process.env.FAKE_S3;
 const s3 = JSON.parse(readFileSync(state, 'utf8'));
 const opt = (name) => args[args.indexOf('--' + name) + 1];
+const etag = (body) => '"' + createHash('md5').update(body).digest('hex') + '"';
 appendFileSync(state + '.log', JSON.stringify(args) + '\\n');
 if (args[1] === 'list-objects-v2') {
-  const Contents = Object.keys(s3[opt('bucket')]).filter((k) => k.startsWith(opt('prefix'))).map((Key) => ({ Key }));
+  const Contents = Object.keys(s3[opt('bucket')]).filter((k) => k.startsWith(opt('prefix'))).map((Key) => ({ Key, ETag: etag(s3[opt('bucket')][Key]) }));
   console.log(Contents.length ? JSON.stringify({ Contents }) : '');
+  // A build that lands right after this listing.
+  if (s3.landing) {
+    Object.assign(s3.dev, s3.landing);
+    delete s3.landing;
+    writeFileSync(state, JSON.stringify(s3));
+  }
 } else if (args[1] === 'get-object') {
+  if (args.includes('--if-match') && opt('if-match') !== etag(s3[opt('bucket')][opt('key')])) {
+    console.error('An error occurred (PreconditionFailed) when calling the GetObject operation');
+    process.exit(254);
+  }
   writeFileSync(args[args.indexOf('--key') + 2], s3[opt('bucket')][opt('key')]);
   console.log(JSON.stringify({ ContentType: 'text/plain', CacheControl: 'max-age=300', Metadata: { build: '7' } }));
 } else if (args[1] === 'put-object') {
@@ -55,10 +67,11 @@ function world(t) {
   writeFileSync(join(root, 'bin/aws'), FAKE_AWS, { mode: 0o755 });
   const dir = join(root, 'artifact');
   const state = join(root, 's3.json');
-  const put = (files) =>
+  const put = (files, landing) =>
     writeFileSync(state, JSON.stringify({
       dev: { [FOLDER]: '', ...inFolder(files), 'app/mac/latest.json': 'other' },
       prod: OLD,
+      ...(landing && { landing: inFolder(landing) }),
     }));
   put(FILES);
   const env = {
@@ -68,7 +81,10 @@ function world(t) {
     RETRY_MS: '1',
   };
   const run = (command, inputs = {}) => {
-    const given = { dir, folder: FOLDER, 'source-bucket': 'dev', 'destination-bucket': 'prod', ...inputs, command };
+    const given = {
+      dir, folder: FOLDER, 'source-bucket': 'dev', 'destination-bucket': 'prod',
+      ...(command === 'ship' && { 'approved-files': approve(FILES) }), ...inputs, command,
+    };
     const inputEnv = Object.fromEntries(
       Object.entries(given).map(([name, value]) => [`INPUT_${name.toUpperCase()}`, value]),
     );
@@ -103,8 +119,6 @@ async function refused(promise, why) {
 test('ships exactly the approved files, feeds last, with their headers, and deletes nothing', async (t) => {
   const w = world(t);
   await ok(w.run('take', { 'approved-files': approve(FILES) }));
-  // A release that lands after the check changes nothing.
-  w.put({ ...FILES, 'latest.json': 'newer', 'extra.json': 'x' });
   await ok(w.run('ship', { feeds: FEEDS }));
   assert.deepEqual(w.prod(), { ...OLD, ...inFolder(FILES) });
   const puts = w.calls().filter((a) => a[1] === 'put-object');
@@ -116,6 +130,55 @@ test('ships exactly the approved files, feeds last, with their headers, and dele
     assert.equal(a[a.indexOf('--cache-control') + 1], 'max-age=300');
     assert.equal(a[a.indexOf('--metadata') + 1], '{"build":"7"}');
   }
+});
+
+test('copies nothing if the development folder changed after the files were taken', async (t) => {
+  for (const how of [{ 'approved-files': approve(FILES) }, { 'emergency-reason': 'EMERGENCY: down' }]) {
+    const w = world(t);
+    await ok(w.run('take', how));
+    w.put({ ...FILES, 'latest.json': 'newer' });
+    await refused(w.run('ship', { feeds: FEEDS }), /changed .*this attempt copied nothing: latest\.json was replaced/);
+    w.put({ ...FILES, 'extra.json': 'x' });
+    await refused(w.run('ship'), /changed .*this attempt copied nothing: extra\.json is extra/);
+    const { 'latest.json': _, ...fewer } = FILES;
+    w.put(fewer);
+    await refused(w.run('ship'), /changed .*this attempt copied nothing: latest\.json is missing/);
+    w.put(FILES);
+    await refused(w.run('ship', { 'source-bucket': '' }), /source-bucket is not set/);
+    assert.deepEqual(w.prod(), OLD);
+    await ok(w.run('ship'));
+    assert.deepEqual(w.prod(), { ...OLD, ...inFolder(FILES) });
+  }
+});
+
+test('ships only what the ticket is approved for when it ships', async (t) => {
+  const w = world(t);
+  await ok(w.run('take', { 'approved-files': approve(FILES) }));
+  const now = (files) => ({ 'approved-files': approve(files) });
+  await refused(w.run('ship', { 'approved-files': '' }), /gave no files/);
+  await refused(w.run('ship', now({ ...FILES, 'latest.json': 'other' })), /no longer approved for this latest\.json/);
+  await refused(w.run('ship', now({ 'other.dmg': 'x' })), /no longer approved for these files: other\.dmg is missing/);
+  assert.deepEqual(w.prod(), OLD);
+  // The approval names the files as they were before the repo's script.
+  writeFileSync(w.file('latest.json'), 'for production');
+  await ok(w.run('changed'));
+  await ok(w.run('ship', now(FILES)));
+  assert.equal(w.prod()[`${FOLDER}latest.json`], 'for production');
+});
+
+test('the job that ships checks the approval itself, exactly as the first job does', () => {
+  const ship = workflow.slice(workflow.indexOf('\n  ship:\n'));
+  const check = (text) => text.match(/uses: \$\/actions\/check-ticket-approval\n +with:\n(?: {10}.+\n)+/)[0];
+  assert.equal(check(ship), check(workflow));
+  assert.ok(ship.indexOf('check-ticket-approval') < ship.indexOf('command: ship'));
+  assert.match(ship, /approved-files: \$\{\{ steps\.still-approved\.outputs\.files \}\}/);
+  assert.match(ship, /emergency-reason: \$\{\{ inputs\.emergency-reason \}\}\n {10}source-bucket/);
+});
+
+test('refuses a build that lands while the files download, in an emergency too', async (t) => {
+  const w = world(t);
+  w.put(FILES, { 'msi/App 1+2.msi': 'next build' });
+  await refused(w.run('take', { 'emergency-reason': 'EMERGENCY: down' }), /get-object failed: .*PreconditionFailed/);
 });
 
 test('takes nothing that was not approved', async (t) => {
@@ -232,6 +295,20 @@ test('clears the CDN for the folder, and waits', (t) => {
   assert.equal(create[create.indexOf('--paths') + 1], '/app/win/*');
   assert.deepEqual(wait.slice(0, 3), ['cloudfront', 'wait', 'invalidation-completed']);
   assert.equal(wait[wait.indexOf('--id') + 1], 'INV1');
+});
+
+test('both promotions name every outside action by its full commit', () => {
+  for (const text of [workflow, read('.github/workflows/promote-repo.yml')]) {
+    const outside = [...text.matchAll(/^\s*(?:- )?uses: +(\S+)/gm)]
+      .map((m) => m[1]).filter((use) => !use.startsWith('$/'));
+    assert.ok(outside.length > 0);
+    for (const use of outside) assert.match(use, /@[0-9a-f]{40}$/);
+  }
+});
+
+test('ship is told which folder to look at again', () => {
+  const step = workflow.slice(workflow.indexOf('command: ship'), workflow.indexOf('id: cdn'));
+  assert.match(step, /source-bucket: \$\{\{ inputs\.source-bucket \}\}/);
 });
 
 // ── the stub ─────────────────────────────────────────────────────────────────
