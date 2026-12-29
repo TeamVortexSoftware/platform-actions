@@ -7,9 +7,10 @@
 #             those files are kept for the rest of the run
 #   script    only for an artifact that names one: the repo's own script changes
 #             files that cannot ship as they are, on the runner it needs
-#   ship      stops if the files on the development site changed since; copies
-#             the files, update feeds last, clears the CDN, and compares what the
-#             production site serves with what was copied
+#   ship      checks the approval again, because re-running failed jobs starts
+#             here; stops if the files on the development site changed since;
+#             copies the files, update feeds last, clears the CDN, and compares
+#             what the production site serves with what was copied
 #
 # A consuming repo calls this from the vtx-promote-artifact stub; see
 #   platform-actions/docs/workflows/promote-artifact.md
@@ -233,10 +234,26 @@ jobs:
           role-to-assume: ${{ inputs.aws-role }}
           aws-region: ${{ inputs.aws-region }}
 
+      # "Re-run failed jobs" runs this job without `approved`, so the approval,
+      # and who started this attempt, are checked here too.
+      - name: Is it still approved?
+        id: still-approved
+        uses: $/actions/check-ticket-approval
+        with:
+          ticket: ${{ inputs.ticket }}
+          emergency-reason: ${{ inputs.emergency-reason }}
+          infra-data-prod-org: ${{ inputs.infra-data-prod-org }}
+          linear-api-key: ${{ secrets.linear-api-key }}
+          github-token: ${{ secrets.bot-token }}
+          npm-token: ${{ secrets.npm-token }}
+          cli-version: ${{ inputs.cli-version }}
+
       - name: Copy them, update feeds last
         uses: $/actions/artifact-files
         with:
           command: ship
+          approved-files: ${{ steps.still-approved.outputs.files }}
+          emergency-reason: ${{ inputs.emergency-reason }}
           source-bucket: ${{ inputs.source-bucket }}
           dir: ${{ runner.temp }}/artifact
           folder: ${{ fromJSON(inputs.artifacts)[inputs.artifact].folder }}

@@ -81,7 +81,10 @@ function world(t) {
     RETRY_MS: '1',
   };
   const run = (command, inputs = {}) => {
-    const given = { dir, folder: FOLDER, 'source-bucket': 'dev', 'destination-bucket': 'prod', ...inputs, command };
+    const given = {
+      dir, folder: FOLDER, 'source-bucket': 'dev', 'destination-bucket': 'prod',
+      ...(command === 'ship' && { 'approved-files': approve(FILES) }), ...inputs, command,
+    };
     const inputEnv = Object.fromEntries(
       Object.entries(given).map(([name, value]) => [`INPUT_${name.toUpperCase()}`, value]),
     );
@@ -146,6 +149,30 @@ test('copies nothing if the development folder changed after the files were take
     await ok(w.run('ship'));
     assert.deepEqual(w.prod(), { ...OLD, ...inFolder(FILES) });
   }
+});
+
+test('ships only what the ticket is approved for when it ships', async (t) => {
+  const w = world(t);
+  await ok(w.run('take', { 'approved-files': approve(FILES) }));
+  const now = (files) => ({ 'approved-files': approve(files) });
+  await refused(w.run('ship', { 'approved-files': '' }), /gave no files/);
+  await refused(w.run('ship', now({ ...FILES, 'latest.json': 'other' })), /no longer approved for this latest\.json/);
+  await refused(w.run('ship', now({ 'other.dmg': 'x' })), /no longer approved for these files: other\.dmg is missing/);
+  assert.deepEqual(w.prod(), OLD);
+  // The approval names the files as they were before the repo's script.
+  writeFileSync(w.file('latest.json'), 'for production');
+  await ok(w.run('changed'));
+  await ok(w.run('ship', now(FILES)));
+  assert.equal(w.prod()[`${FOLDER}latest.json`], 'for production');
+});
+
+test('the job that ships checks the approval itself, exactly as the first job does', () => {
+  const ship = workflow.slice(workflow.indexOf('\n  ship:\n'));
+  const check = (text) => text.match(/uses: \$\/actions\/check-ticket-approval\n +with:\n(?: {10}.+\n)+/)[0];
+  assert.equal(check(ship), check(workflow));
+  assert.ok(ship.indexOf('check-ticket-approval') < ship.indexOf('command: ship'));
+  assert.match(ship, /approved-files: \$\{\{ steps\.still-approved\.outputs\.files \}\}/);
+  assert.match(ship, /emergency-reason: \$\{\{ inputs\.emergency-reason \}\}\n {10}source-bucket/);
 });
 
 test('refuses a build that lands while the files download, in an emergency too', async (t) => {

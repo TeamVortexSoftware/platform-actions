@@ -110,7 +110,7 @@ function take() {
     const headers = Object.entries(HEADERS)
       .filter(([, name]) => object[name])
       .flatMap(([option, name]) => [option, object[name]]);
-    return { file, sha256: sum, etag, headers, metadata: object.Metadata ?? {} };
+    return { file, sha256: sum, taken: sum, etag, headers, metadata: object.Metadata ?? {} };
   });
   writeList(files);
   console.log(approved ? 'The approved files:' : 'EMERGENCY, nothing was approved. The files there now:');
@@ -163,6 +163,14 @@ function ship() {
   const files = feedsLast(readList(), JSON.parse(input('feeds') || 'null') ?? []);
   for (const { file, sha256: sum } of files) {
     if (sha256(readFileSync(pathOf(file))) !== sum) throw new Error(`${file} is not the file that was checked`);
+  }
+  // The approval as it is now, against the files as they were before the script.
+  const approved = approvedFiles();
+  if (approved) {
+    sameNames([...approved.keys()], files.map(({ file }) => file), 'the ticket is no longer approved for these files');
+    for (const { file, taken } of files) {
+      if (approved.get(file) !== taken) throw new Error(`the ticket is no longer approved for this ${file}`);
+    }
   }
   sameFolder(files, required('source-bucket'), folder);
   for (const { file, headers, metadata } of files) {

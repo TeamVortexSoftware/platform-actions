@@ -16,7 +16,8 @@ you dispatch  →  .github/workflows/vtx-promote-artifact.yml
               check the ticket is approved for the files on the development site
               keep those files, and use nothing else from here on
               run the repo's own script on them   (only an artifact that names one)
-              stop if the folder on the development site changed meanwhile
+              check the approval again, and stop if the folder on the development
+              site changed meanwhile
               copy them to the production site, update feeds last
               clear the CDN, and wait for it
               compare every file the production site serves with what was copied
@@ -31,6 +32,9 @@ deleted from the production site.
 **If a new build lands during the run**, before the copy starts, the run stops and
 copies nothing, in an emergency too. Get the new files approved, or in an
 emergency start it again.
+
+**Re-running a failed run** checks the approval again before anything is copied,
+including who pressed re-run.
 
 It runs only from the repo's default branch.
 
