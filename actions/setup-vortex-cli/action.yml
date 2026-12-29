@@ -20,6 +20,12 @@
 # only when the version in its own repo is moved. The shared workflows and
 # actions pass it through as `cli-version`.
 #
+# A NAMED VERSION RUNS HOWEVER OLD IT IS. The CLI refuses to run once it is
+# several minor versions behind the newest, to stop a person's forgotten install.
+# A named version is deliberate, and with that check on, publishing a new release
+# would stop every production workflow at once. So naming one turns the check off
+# for the rest of the job.
+#
 # npm rather than Homebrew: brew on a runner is slow, and the npm registry token
 # is a credential the platform's CI already has.
 
@@ -59,6 +65,7 @@ runs:
           echo "::error::version must be exact, such as 1.2.3, not '${VERSION}'." >&2
           exit 1
         fi
+        if [ -n "${VERSION}" ]; then echo "VORTEX_NO_CHECK=1" >>"${GITHUB_ENV}"; fi
         # The last line, because a wrapper may name itself first.
         installed() { vortex --version --no-check 2>/dev/null | tail -n 1; }
 
