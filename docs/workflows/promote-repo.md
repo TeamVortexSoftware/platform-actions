@@ -34,11 +34,12 @@ you dispatch  →  .github/workflows/vtx-promote-to-staging.yml  or  vtx-promote
               push the target branch in the environment's repo
 ```
 
-**Which commit.** It must be on the source branch, and the target branch must be
-able to fast-forward to it. A branch only ever moves
-forward, so a rollback is a revert, merged and promoted the same way. A commit
-whose message carries a CI-skip directive is refused, because GitHub would skip
-every deploy on the push.
+**Which commit.** It must be one the source branch itself was on, and the target
+branch must be able to fast-forward to it. A commit that is only inside a merged
+pull request is refused: promote the commit that merged it, or a later one. A
+branch only ever moves forward, so a rollback is a revert, merged and promoted
+the same way. A commit whose message carries a CI-skip directive is refused,
+because GitHub would skip every deploy on the push.
 
 The workflow commits nothing and never writes the source branch. **Pushing the
 target branch is what triggers the environment's deploy workflows**, so what

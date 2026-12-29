@@ -42,11 +42,12 @@
 #   * THE SOURCE BRANCH IS NEVER WRITTEN, AND NOTHING IS COMMITTED. The promoted
 #     commit is exactly the one that was tested.
 #
-# WHICH COMMIT. It must be on the source branch, and the target branch must be
-# able to fast-forward to it. It need not be the newest: blank means the source
-# branch's tip as it is when the run starts, resolved once, and nothing that
-# lands later is shipped. A rollback is a revert merged to the source branch and
-# promoted the same way.
+# WHICH COMMIT. It must be one the source branch itself was on (its
+# first-parent line), and the target branch must be able to fast-forward to it.
+# A commit that is only inside a merged pull request never was what the branch
+# held. It need not be the newest: blank means the source branch's tip as it is
+# when the run starts, resolved once, and nothing that lands later is shipped.
+# A rollback is a revert merged to the source branch and promoted the same way.
 #
 # THE CHECK comes first, by `vortex tkt is-approved` through
 # actions/check-ticket-approval: the commit's required workflows, and its
@@ -199,7 +200,7 @@ jobs:
   promote:
     name: Fast-forward ${{ inputs.environment }} to the chosen commit
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     # Serialize promotions per calling repository. A cancelled half-pushed
     # promotion is worse than a queued one, so never cancel in progress.
@@ -391,6 +392,10 @@ jobs:
 
           git merge-base --is-ancestor "$PROMOTED" "$source_ref" ||
             fail "${PROMOTED} is not on ${SOURCE_BRANCH}."
+          # A here-string, never `git rev-list | grep -q`: see the skip check below.
+          landings="$(git rev-list --first-parent "$source_ref")"
+          grep -qx "$PROMOTED" <<<"$landings" ||
+            fail "${PROMOTED} is inside a pull request merged to ${SOURCE_BRANCH}: ${SOURCE_BRANCH} itself was never on it. Promote the commit that merged it, or a later one."
           # Judged against the environment's own branch: after a run that moved
           # the development repo's copy but failed to push production, a re-run
           # with the same commit goes on.
@@ -445,7 +450,11 @@ jobs:
             # referenced at least N unknown Git LFS objects`), and `--no-verify`
             # skips git-lfs's pre-push auto-upload, so nothing else sends them.
             # Order is load-bearing, not cosmetic.
-            git lfs push --all production
+            # A branch of the promoted commit is named because, with none,
+            # git-lfs scans the history once per branch and tag, which takes
+            # minutes. `--all` still covers all of that commit's history.
+            git update-ref refs/heads/promoted-commit "$PROMOTED"
+            git lfs push --all production promoted-commit
           fi
 
           # Authored by the PAT, so THIS push triggers the deploy workflows.

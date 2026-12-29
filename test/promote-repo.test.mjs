@@ -152,11 +152,21 @@ test('to stg: the commit moves development main and nothing else', () => {
   assert.deepEqual([w.at('dev'), w.at('prod'), w.at('dev', 'develop')], [w.merge, w.base, w.tip]);
 });
 
-test('to stg: a commit from inside a pull request is on the branch, so it can be promoted', () => {
+test('to stg: a shortened id resolves to the whole commit', () => {
   const w = world();
-  const r = w.promote({ ...STG, PROMOTE_SHA: w.inner.slice(0, 8) });
+  const r = w.promote({ ...STG, PROMOTE_SHA: w.merge.slice(0, 8) });
   assert.equal(r.code, 0, r.log);
-  assert.equal(w.at('dev'), w.inner, 'a shortened id resolves to the whole commit');
+  assert.equal(w.at('dev'), w.merge);
+});
+
+test('refused everywhere, an emergency included: a commit only inside a merged pull request', () => {
+  const w = world();
+  const why = /is inside a pull request merged to develop/;
+  assert.match(w.promote({ ...STG, PROMOTE_SHA: w.inner }).log, why);
+  assert.match(w.promote(TICKET, { approved: w.inner }).log, why);
+  const now = { ...PROD, EMERGENCY_REASON: 'EMERGENCY: down' };
+  assert.match(w.promote({ ...now, PROMOTE_SHA: w.inner }).log, why);
+  assert.deepEqual([w.at('dev'), w.at('prod')], [w.base, w.base]);
 });
 
 test('to stg: blank is the tip when the run starts, whatever lands during it', () => {
@@ -196,9 +206,12 @@ test('refused: not on the source branch, already there, or not reachable by fast
   assert.equal(w.promote({ ...STG, PROMOTE_SHA: w.first }).code, 0);
   assert.match(w.promote({ ...STG, PROMOTE_SHA: w.first }).log, /already has/);
   assert.match(w.promote({ ...STG, PROMOTE_SHA: w.base }).log, /already has/, 'no going back');
-  // On develop, but beside what staging runs rather than after it.
-  assert.match(w.promote({ ...STG, PROMOTE_SHA: w.inner }).log, /cannot be reached by fast-forward/);
   assert.equal(w.at('dev'), w.first);
+  // On develop, but beside what staging runs rather than after it.
+  const beside = world();
+  beside.git(beside.src, 'push', '-q', 'dev', `${beside.inner}:refs/heads/main`);
+  assert.match(beside.promote({ ...STG, PROMOTE_SHA: beside.first }).log, /cannot be reached by fast-forward/);
+  assert.equal(beside.at('dev'), beside.inner);
 });
 
 test('refused: a commit whose message would skip every deploy', () => {
@@ -310,7 +323,7 @@ test('LFS objects reach production before the branch does, and staging needs non
   assert.equal(r.code, 0, r.log);
   assert.deepEqual(readFileSync(join(w.dir, 'lfs'), 'utf8').trim().split('\n'), [
     `fetch --all origin prod=${w.base}`,
-    `push --all production prod=${w.base}`,
+    `push --all production promoted-commit prod=${w.base}`,
   ]);
   assert.equal(w.at('prod'), w.tip);
 });
