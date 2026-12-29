@@ -81,11 +81,6 @@ on:
         description: "The production download site's address, such as `https://downloads.example.com`."
         type: string
         required: true
-      cli-version:
-        description: "The vortex CLI version to use, such as 1.2.3. Empty: the newest. Production names one."
-        type: string
-        required: false
-        default: ""
     secrets:
       bot-token:
         description: "Bot PAT that reads infra-data-prod and the calling repository's Actions runs."
@@ -136,7 +131,6 @@ jobs:
           linear-api-key: ${{ secrets.linear-api-key }}
           github-token: ${{ secrets.bot-token }}
           npm-token: ${{ secrets.npm-token }}
-          cli-version: ${{ inputs.cli-version }}
 
       - name: Take the approved files
         uses: $/actions/artifact-files
@@ -246,7 +240,6 @@ jobs:
           linear-api-key: ${{ secrets.linear-api-key }}
           github-token: ${{ secrets.bot-token }}
           npm-token: ${{ secrets.npm-token }}
-          cli-version: ${{ inputs.cli-version }}
 
       - name: Copy them, update feeds last
         uses: $/actions/artifact-files

@@ -147,7 +147,6 @@ everything inside is yours.
 | `emergency-reason` | `""` | For `prod`, in an emergency only: why this ships without an approval, starting with `EMERGENCY:`. Only an emergency administrator may, and the caller must show it as the run's title. |
 | `infra-data-prod-org` | `""` | The GitHub organization of infra-data-prod, which holds the approver lists. |
 | `lfs` | `false` | For `prod`: mirror Git LFS objects to the production repository, before the target branch is pushed there. Leave false unless the repo actually stores binaries through LFS. |
-| `cli-version` | `""` | The vortex CLI version to use, such as 1.2.3. Empty: the newest. Production names one. |
 <!-- vtxmd:end -->
 
 ## Secrets

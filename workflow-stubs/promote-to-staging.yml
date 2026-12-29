@@ -94,10 +94,6 @@ jobs:
         #
         # PRODUCTION ONLY, so left at their defaults: prod-owner, prod-repo, lfs,
         # emergency-reason.
-        #
-        #   cli-version          default ""
-        #       The vortex CLI version to use, such as "1.2.3". Empty is the
-        #       newest.
         # =====================================================================
 
         with:
@@ -115,7 +111,6 @@ jobs:
             infra-data-prod-org: ${{ vars.VTX_INFRA_DATA_PROD_GH_ORG }}
             source-branch: develop
             target-branch: main
-            cli-version: ""
             # ------------------------------------------------------ vtx:end ---
 
         # =====================================================================

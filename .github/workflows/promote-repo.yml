@@ -167,11 +167,6 @@ on:
         type: boolean
         required: false
         default: false
-      cli-version:
-        description: "The vortex CLI version to use, such as 1.2.3. Empty: the newest. Production names one."
-        type: string
-        required: false
-        default: ""
     secrets:
       bot-token:
         description: >-
@@ -333,7 +328,6 @@ jobs:
           linear-api-key: ${{ secrets.linear-api-key }}
           github-token: ${{ secrets.bot-token }}
           npm-token: ${{ secrets.npm-token }}
-          cli-version: ${{ inputs.cli-version }}
 
       - name: Only authorized workflows run in production
         id: workflows
