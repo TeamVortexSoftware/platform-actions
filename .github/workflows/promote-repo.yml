@@ -226,7 +226,7 @@ jobs:
       # Cross-org checkout needs the PAT — the default token cannot read another
       # organization.
       - name: Checkout the development repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.dev-owner }}/${{ inputs.dev-repo }}
           ref: ${{ inputs.source-branch }}

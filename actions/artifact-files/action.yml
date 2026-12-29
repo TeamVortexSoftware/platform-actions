@@ -3,14 +3,15 @@
 # The file steps of the promote-artifact workflow. One command per step:
 #
 #   take     download the artifact's folder from the development download site,
-#            and refuse unless it holds exactly the approved files
+#            and refuse unless it holds exactly the approved files. A file
+#            replaced while they download is refused too
 #   changed  after the repo's own script: record what the script changed
-#   ship     copy the files to the production download site, feeds last
+#   ship     refuse if the folder on the development site changed since take;
+#            then copy the files to the production download site, feeds last
 #   check    download each file from the production site, and compare it
 #
 # take writes the files to <dir>/files and their list to <dir>/files.json. The
-# later commands read them there, so what ships is what was checked, even if the
-# folder on the development site changes meanwhile.
+# later commands read them there, so what ships is what was checked.
 #
 # take and ship need the AWS CLI, signed in.
 
@@ -36,7 +37,7 @@ inputs:
     required: false
     default: ""
   source-bucket:
-    description: "take: the development download site's bucket."
+    description: "take, ship: the development download site's bucket."
     required: false
     default: ""
   destination-bucket:
