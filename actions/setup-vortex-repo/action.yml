@@ -50,10 +50,6 @@ inputs:
       fetched — which happens automatically for a repo that does not carry it.
     required: false
     default: ""
-  cli-version:
-    description: "The vortex CLI version to use, such as 1.2.3. Empty: the newest. Production names one."
-    required: false
-    default: ""
 
 runs:
   using: composite
@@ -124,7 +120,6 @@ runs:
       uses: $/actions/setup-vortex-cli
       with:
         npm-token: ${{ inputs.npm-token }}
-        version: ${{ inputs.cli-version }}
 
     - name: Does the repo declare a terraform version?
       id: terraform

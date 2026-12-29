@@ -117,11 +117,6 @@ on:
         type: boolean
         required: false
         default: false
-      cli-version:
-        description: "The vortex CLI version to use, such as 1.2.3. Empty: the newest. Production names one."
-        type: string
-        required: false
-        default: ""
     secrets:
       ssh-key:
         description: >-
@@ -155,7 +150,6 @@ jobs:
           submodules: ${{ inputs.submodules }}
           ssh-key: ${{ secrets.ssh-key }}
           npm-token: ${{ secrets.npm-token }}
-          cli-version: ${{ inputs.cli-version }}
 
       # An early warning, never a failure: a promotion to production stops on a
       # job that would run there in a workflow the repo is not authorized to run.
@@ -193,7 +187,6 @@ jobs:
           submodules: ${{ inputs.submodules }}
           ssh-key: ${{ secrets.ssh-key }}
           npm-token: ${{ secrets.npm-token }}
-          cli-version: ${{ inputs.cli-version }}
 
       - name: vortex:test:all
         run: pnpm run --if-present vortex:test:all
@@ -214,7 +207,6 @@ jobs:
           submodules: ${{ inputs.submodules }}
           ssh-key: ${{ secrets.ssh-key }}
           npm-token: ${{ secrets.npm-token }}
-          cli-version: ${{ inputs.cli-version }}
 
       - name: vortex:validate:all
         run: pnpm run --if-present vortex:validate:all
@@ -235,7 +227,6 @@ jobs:
           submodules: ${{ inputs.submodules }}
           ssh-key: ${{ secrets.ssh-key }}
           npm-token: ${{ secrets.npm-token }}
-          cli-version: ${{ inputs.cli-version }}
 
       - name: vortex:generate:all
         run: pnpm run --if-present vortex:generate:all

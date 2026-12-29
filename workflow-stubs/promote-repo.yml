@@ -130,10 +130,6 @@ jobs:
         #       target branch is pushed there. Leave false unless the repo
         #       actually stores binaries through LFS.
         #
-        #   cli-version          default ""
-        #       The vortex CLI version to use, such as "1.2.3". Empty is the
-        #       newest. In production, name one.
-        #
         # A different progression is configured here, not by installing a
         # different stub.
         # =====================================================================
@@ -153,7 +149,6 @@ jobs:
             source-branch: develop
             target-branch: main
             lfs: false
-            cli-version: ""
             # ------------------------------------------------------ vtx:end ---
 
         # =====================================================================

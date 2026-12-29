@@ -119,7 +119,6 @@ secrets:
 | `destination-bucket` | _required_ | The production download site's bucket. |
 | `cloudfront-distribution-id` | _required_ | The production download site's CloudFront distribution. |
 | `site` | _required_ | The production download site's address, such as `https://downloads.example.com`. |
-| `cli-version` | `""` | The vortex CLI version to use, such as 1.2.3. Empty: the newest. Production names one. |
 <!-- vtxmd:end -->
 
 ## Secrets

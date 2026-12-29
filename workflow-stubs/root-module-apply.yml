@@ -84,11 +84,6 @@ jobs:
                   npm-token: ${{ secrets.NPM_READ_TOKEN }}
                   aws-region: us-east-2
                   vars: ${{ toJSON(vars) }}
-                  # The vortex CLI version to use, such as "1.2.3". Empty is the newest.
-                  # In production, name one.
-                  # ------------------------------------- vtx:keep cli-version ---
-                  cli-version: ""
-                  # ------------------------------------------------ vtx:end ---
 
             - name: Apply the approved PR
               if: github.event_name == 'workflow_dispatch'
@@ -99,8 +94,3 @@ jobs:
                   npm-token: ${{ secrets.NPM_READ_TOKEN }}
                   aws-region: us-east-2
                   vars: ${{ toJSON(vars) }}
-                  # The vortex CLI version to use, such as "1.2.3". Empty is the newest.
-                  # In production, name one.
-                  # ---------------------------- vtx:keep cli-version-approved ---
-                  cli-version: ""
-                  # ------------------------------------------------ vtx:end ---

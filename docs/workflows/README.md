@@ -241,9 +241,8 @@ vortex repo gha update --pin <full commit>   # every stub the repo has
 
 A `uses:` inside a `vtx:keep` block is yours, and `update` doesn't move it.
 
-**The CLI is pinned too.** `cli-version` names the exact `vortex` version a
-workflow installs; empty is the newest. Set it in a stub that runs in production,
-and move it the same way.
+**The CLI is not pinned.** Every workflow installs the newest `vortex`, in production
+too, and a stub can't name another.
 
 ## Inputs and secrets
 

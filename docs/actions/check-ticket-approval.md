@@ -41,10 +41,9 @@ caller's own checkout is left exactly as it was.
     linear-api-key: ${{ secrets.LINEAR_APPROVAL_CHECK_API_KEY }}
     github-token: ${{ secrets.VTX_INFRA_PROD_BOT_PAT }}   # in TeamVortexSoftware: VTX_INFRA_DEV_BOT_PAT
     npm-token: ${{ secrets.NPM_READ_TOKEN }}
-    cli-version: "1.2.3"   # the vortex CLI that decides; empty is the newest
 ```
 
-In production, name platform-actions at a full commit and the CLI at a version
+In production, name platform-actions at a full commit
 ([pinned stubs](../workflows/README.md#pinned-stubs)).
 
 Put it before the first step that ships, in the same job, so a failed check
@@ -123,7 +122,6 @@ The descriptions are in [action.yml](../../actions/check-ticket-approval/action.
 | `linear-api-key` | _required_ |
 | `github-token` | _required_ |
 | `npm-token` | none: required unless the CLI is already on PATH |
-| `cli-version` | none: the newest; in production, name one |
 
 ## Outputs
 

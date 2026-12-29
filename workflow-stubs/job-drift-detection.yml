@@ -112,11 +112,6 @@ jobs:
                   roots: ${{ inputs.roots || '' }}
                   match: ${{ inputs.match || '' }}
                   vars: ${{ toJSON(vars) }}
-                  # The vortex CLI version to use, such as "1.2.3". Empty is the newest.
-                  # In production, name one.
-                  # ------------------------------------- vtx:keep cli-version ---
-                  cli-version: ""
-                  # ------------------------------------------------ vtx:end ---
                   # ---------------------------------------- vtx:keep settings ---
                   alerts-account: ${{ vars.VTX_INFRA_ENV == 'production' && 'prod-default' || 'dev' }}
                   alerts-profile: ${{ vars.VTX_INFRA_ENV == 'production' && 'prod-default-admin' || 'dev-admin' }}
