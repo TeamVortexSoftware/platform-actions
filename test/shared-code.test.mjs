@@ -62,12 +62,14 @@ test('setup-vortex-cli installs the version asked for, or the newest', () => {
     put('npm', `echo "$*" >> "${dir}/npm.log"
 v="\${@: -1}"; v="\${v##*@}"; [ "$v" != latest ] || v=9.9.9
 ${stuck ? '' : `printf '#!/bin/bash\\necho %s\\n' "$v" > "${dir}/vortex"; chmod +x "${dir}/vortex"`}`);
+    const jobEnv = join(dir, 'env');
+    writeFileSync(jobEnv, '');
     const r = spawnSync('/bin/bash', ['-c', script], {
       encoding: 'utf8',
-      env: { PATH: `${dir}:/usr/bin:/bin`, HOME: dir, NPM_TOKEN: 'x', PACKAGE: 'pkg', VERSION: version },
+      env: { PATH: `${dir}:/usr/bin:/bin`, HOME: dir, GITHUB_ENV: jobEnv, NPM_TOKEN: 'x', PACKAGE: 'pkg', VERSION: version },
     });
     const log = join(dir, 'npm.log');
-    return { code: r.status, installed: existsSync(log) ? readFileSync(log, 'utf8').trim().split(' ').at(-1) : null, log: r.stdout + r.stderr };
+    return { code: r.status, installed: existsSync(log) ? readFileSync(log, 'utf8').trim().split(' ').at(-1) : null, log: r.stdout + r.stderr, jobEnv: readFileSync(jobEnv, 'utf8') };
   };
   assert.deepEqual([setup(null, '').code, setup(null, '').installed], [0, 'pkg@latest']);
   assert.equal(setup('1.0.0', '').installed, null, 'any version will do');
@@ -79,4 +81,8 @@ ${stuck ? '' : `printf '#!/bin/bash\\necho %s\\n' "$v" > "${dir}/vortex"; chmod 
     const r = setup(null, loose);
     assert.deepEqual([r.code, r.installed], [1, null], loose);
   }
+
+  // A named version must keep running after newer ones come out; the newest is still checked.
+  for (const has of [null, '1.0.0', '1.2.3']) assert.equal(setup(has, '1.2.3').jobEnv, 'VORTEX_NO_CHECK=1\n');
+  for (const has of [null, '1.0.0']) assert.equal(setup(has, '').jobEnv, '');
 });
