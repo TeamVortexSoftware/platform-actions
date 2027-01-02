@@ -64,12 +64,10 @@ runs:
         # from a committed one, and every repo's .npmrc says so.
         echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" >> ~/.npmrc
 
-        # --ignore-scripts is REQUIRED, not a precaution. The package's preinstall
-        # is `npx only-allow pnpm`, a guard meant for people working in its source
-        # repo, and it ships in the published package — so a plain `npm install -g`
-        # exits 254 before anything is unpacked. Installing a published tarball is
-        # not the case the guard is aimed at. The package has no other install
-        # lifecycle script, so nothing else is being skipped.
+        # --ignore-scripts: the CLI needs no install script, so none gets to run on
+        # a runner, its dependencies' included. The package's one script, a
+        # preinstall, refuses npm only in its source repo. Up to 2.32.1 it refused
+        # npm everywhere, so those versions install this way only.
         #
         # pnpm was tried first, as the channel the how-to documents for a global
         # install, and measured rather than assumed: on a runner `pnpm add -g`
